@@ -1,0 +1,17 @@
+{
+  "name": "labelprint",
+  "short_name": "Labels",
+  "orientation": "any",
+  "description": "Print shipping and text labels on a Zebra (ZPL) printer",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0f1115",
+  "theme_color": "#1f6a78",
+  "icons": [
+    {"src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
+    {"src": "icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png"}
+  ]
+}

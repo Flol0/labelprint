@@ -1,0 +1,293 @@
+"""HTTP server: static web UI and the JSON/PNG API."""
+import hmac
+import json
+import mimetypes
+import os
+import socket
+import sys
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, unquote, urlparse
+
+from . import __version__, config, designs, homeassistant, printer, shipping, zpl
+from .config import HOST_RE, public_settings, save_settings, settings, size_mm
+
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+MAX_JSON = 1_000_000
+mimetypes.add_type("application/manifest+json", ".webmanifest")
+mimetypes.add_type("font/woff2", ".woff2")
+MAX_PNG = 5 * 1024 * 1024
+
+
+class HTTPError(Exception):
+    def __init__(self, code: int, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+def label_dots(size: str | None = None) -> tuple[int, int]:
+    cfg = settings()
+    size = size or cfg["ship_size"]
+    if config.parse_size(size) not in cfg["label_sizes"]:
+        raise ValueError(f"label size {size} is not enabled (Settings > Labels)")
+    w_mm, h_mm = size_mm(size)
+    return zpl.dots(w_mm, cfg["dpi"]), zpl.dots(h_mm, cfg["dpi"])
+
+
+def render_args(d: dict) -> dict:
+    crop = d.get("crop")
+    if isinstance(crop, str):
+        crop = [float(v) for v in crop.split(",")] if crop else None
+    return {"page": int(d.get("page") or 0), "crop": crop or None,
+            "rotate": int(d.get("rotate") or 0), "profile": d.get("profile") or None}
+
+
+def print_upload(uid: str, d: dict) -> str:
+    copies = zpl.check_copies(d.get("copies", 1))
+    w, h = label_dots()
+    img = shipping.render(shipping.load_upload(uid), w, h, **render_args(d))
+    return printer.print_label(zpl.image_label(img, copies))
+
+
+def image_upload_zpl(data: bytes, size: str, copies) -> str:
+    """A label rendered by the browser (designer): PNG of exactly the label's size in dots."""
+    import io
+
+    from PIL import Image, UnidentifiedImageError
+    w, h = label_dots(size)
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.load()
+    except (UnidentifiedImageError, OSError):
+        raise ValueError("expected a PNG image")
+    if img.size != (w, h):
+        raise ValueError(f"image is {img.size[0]}x{img.size[1]} dots, the {size} mm label needs {w}x{h}")
+    bw = img.convert("L").point(lambda v: 255 if v > 127 else 0).convert("1", dither=Image.NONE)
+    return zpl.image_label(bw, copies)
+
+
+def text_label_zpl(d: dict) -> str:
+    cfg = settings()
+    size = config.parse_size(d.get("size") or cfg["ship_size"])
+    label_dots(size)  # validates that the size is enabled
+    w_mm, h_mm = size_mm(size)
+    return zpl.text_label(d, w_mm, h_mm, cfg["dpi"])
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = f"labelprint/{__version__}"
+
+    # ------------------------------------------------------------------ plumbing
+    def _send(self, code: int, payload, ctype="application/json", headers=None):
+        if isinstance(payload, (dict, list)):
+            payload = json.dumps(payload)
+        raw = payload.encode() if isinstance(payload, str) else payload
+        self.send_response(code)
+        self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith(("text/", "application/j")) else ""))
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(raw)
+
+    def _body(self, limit=MAX_JSON) -> bytes:
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > limit:
+            raise HTTPError(413, "request too large")
+        return self.rfile.read(n)
+
+    def _json(self) -> dict:
+        data = json.loads(self._body() or b"{}")
+        if not isinstance(data, dict):
+            raise ValueError("expected a JSON object")
+        return data
+
+    def _authorized(self) -> bool:
+        """With API_TOKEN set, /api/* needs "Authorization: Bearer <token>" or the UI's SameSite cookie
+        (images such as previews cannot send headers)."""
+        if not config.API_TOKEN:
+            return True
+        expected = config.API_TOKEN.encode()
+        header = self.headers.get("Authorization", "")
+        if header.startswith("Bearer ") and hmac.compare_digest(header[7:].encode(), expected):
+            return True
+        cookies = SimpleCookie(self.headers.get("Cookie", ""))
+        cookie = cookies.get("labelprint_token")
+        return bool(cookie) and hmac.compare_digest(unquote(cookie.value).encode(), expected)
+
+    def _dispatch(self, routes: dict):
+        u = urlparse(self.path)
+        self.query = {k: v[0] for k, v in parse_qs(u.query).items()}
+        path = u.path
+        try:
+            if path.startswith("/api/") and not self._authorized():
+                raise HTTPError(401, "unauthorized")
+            for prefix, fn in routes.items():
+                if prefix.endswith("/") and path.startswith(prefix) and len(path) > len(prefix):
+                    return fn(unquote(path[len(prefix):]))
+                if path == prefix:
+                    return fn()
+            if self.command in ("GET", "HEAD"):
+                return self._static(path)
+            raise HTTPError(404, "not found")
+        except HTTPError as e:
+            self._send(e.code, {"error": str(e)})
+        except printer.NoPrinter as e:
+            self._send(409, {"error": str(e)})
+        except (ValueError, TypeError, KeyError, json.JSONDecodeError) as e:
+            self._send(400, {"error": str(e)})
+        except OSError as e:
+            self._send(502, {"error": f"printer not reachable: {e}"})
+
+    def _static(self, path: str):
+        name = "index.html" if path in ("", "/") else path.lstrip("/")
+        full = os.path.realpath(os.path.join(STATIC_DIR, name))
+        if not full.startswith(STATIC_DIR + os.sep) or not os.path.isfile(full):
+            raise HTTPError(404, "not found")
+        with open(full, "rb") as f:
+            data = f.read()
+        ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
+        cache = "no-cache" if name.endswith((".html", ".js", ".css")) else "max-age=86400"
+        self._send(200, data, ctype, {"Cache-Control": cache})
+
+    def log_message(self, fmt, *args):
+        print(f"{self.address_string()} - {fmt % args}", file=sys.stderr, flush=True)
+
+    # ------------------------------------------------------------------ GET
+    def do_GET(self):
+        self._dispatch({
+            "/healthz": lambda: self._send(200, {"ok": True}),
+            "/api/status": lambda: self._send(200, {**printer.status(), **public_settings(), "version": __version__}),
+            "/api/profiles": lambda: self._send(200, shipping.load_profiles()),
+            "/api/profiles.json": self.export_profiles,
+            "/api/printer/network": lambda: self._send(200, printer.network_info()),
+            "/api/designs": lambda: self._send(200, designs.load()),
+            "/api/designs.json": lambda: self._send(200, json.dumps(designs.load(), ensure_ascii=False, indent=1),
+                                                    "application/json",
+                                                    {"Content-Disposition": 'attachment; filename="labelprint-designs.json"'}),
+            "/api/page/": self.page_png,
+            "/api/render/": self.render_png,
+        })
+
+    do_HEAD = do_GET
+
+    def export_profiles(self):
+        self._send(200, json.dumps(shipping.load_profiles(), ensure_ascii=False, indent=2), "application/json",
+                   {"Content-Disposition": 'attachment; filename="labelprint-profiles.json"'})
+
+    def page_png(self, uid):
+        src = shipping.load_upload(uid)
+        img = src.page_image(src.page(self.query.get("page", 0)))
+        self._send(200, shipping.png(img), "image/png")
+
+    def render_png(self, uid):
+        w, h = label_dots()
+        img = shipping.render(shipping.load_upload(uid), w, h, **render_args(self.query))
+        self._send(200, shipping.png(img), "image/png")
+
+    # ------------------------------------------------------------------ PUT / DELETE
+    def do_PUT(self):
+        self._dispatch({
+            "/api/settings": lambda: (save_settings(self._json()), self._send(200, public_settings())),
+            "/api/profiles/": self.put_profile,
+            "/api/designs/": lambda name: self._send(200, designs.save(name, self._json())),
+        })
+
+    def put_profile(self, name):
+        d = self._json()
+        self._send(200, shipping.save_profile(name, d, rename_from=d.get("rename_from")))
+
+    def do_DELETE(self):
+        self._dispatch({"/api/profiles/": self.delete_profile, "/api/designs/": self.delete_design})
+
+    def delete_design(self, name):
+        if not designs.delete(name):
+            raise HTTPError(404, "design not found")
+        self._send(200, {"result": "deleted"})
+
+    def delete_profile(self, name):
+        if not shipping.delete_profile(name):
+            raise HTTPError(404, "profile not found")
+        self._send(200, {"result": "deleted"})
+
+    # ------------------------------------------------------------------ POST
+    def do_POST(self):
+        self._dispatch({
+            "/api/upload": self.upload,
+            "/api/pdf": self.upload_and_print,
+            "/api/print-file": self.print_file,
+            "/api/print": self.print_text,
+            "/api/preview": lambda: self._send(200, {"zpl": text_label_zpl(self._json())}),
+            "/api/zpl": lambda: self._send(200, {"result": printer.print_label(self._body().decode("utf-8"))}),
+            "/api/profiles/import": lambda: self._send(200, {"imported": shipping.import_profiles(self._json())}),
+            "/api/designs/import": lambda: self._send(200, {"imported": designs.import_designs(self._json())}),
+            "/api/print-image": self.print_image,
+            "/api/printer/test": self.printer_test,
+            "/api/printer/scan": lambda: self._send(200, {"hosts": printer.scan(self._json().get("cidr", ""))}),
+            "/api/printer/resume": self.printer_resume,
+            "/api/printer/calibrate": lambda: self._raw("~JC"),
+            "/api/printer/config-label": lambda: self._raw("^XA^HH^XZ"),
+            "/api/printer/config": lambda: self._raw(zpl.config_commands(self._json())),
+            "/api/printer/network": self.printer_network,
+            "/api/power": lambda: self._send(200, homeassistant.power(self._json().get("action", ""))),
+            "/api/ha/test": lambda: self._send(200, homeassistant.test()),
+        })
+
+    def print_file(self):
+        d = self._json()
+        self._send(200, {"result": print_upload(d.get("id", ""), d)})
+
+    def print_image(self):
+        """Body = PNG rendered by the designer; ?size=WxH&copies=N."""
+        size = config.parse_size(self.query.get("size") or settings()["ship_size"])
+        label = image_upload_zpl(self._body(MAX_PNG), size, self.query.get("copies", 1))
+        self._send(200, {"result": printer.print_label(label)})
+
+    def print_text(self):
+        label = text_label_zpl(self._json())
+        self._send(200, {"result": printer.print_label(label), "zpl": label})
+
+    def _raw(self, commands: str):
+        printer.send_raw(commands)
+        self._send(200, {"result": "sent"})
+
+    def upload(self):
+        uid = shipping.store_upload(self._body(shipping.MAX_UPLOAD))
+        src = shipping.load_upload(uid)
+        self._send(200, {"id": uid, "pages": src.pages, "detected": shipping.detect_profile(src)})
+
+    def upload_and_print(self):
+        """One shot for scripts: upload, detect the profile (or ?profile=NAME), print (?copies=N)."""
+        uid = shipping.store_upload(self._body(shipping.MAX_UPLOAD))
+        profile = self.query.get("profile") or shipping.detect_profile(shipping.load_upload(uid))
+        result = print_upload(uid, {"profile": profile, "copies": self.query.get("copies", 1)})
+        self._send(200, {"profile": profile, "result": result})
+
+    def printer_test(self):
+        d = self._json()
+        host = str(d.get("host", "")).strip()
+        if not HOST_RE.fullmatch(host):
+            raise ValueError("invalid printer address")
+        self._send(200, printer.probe(host, int(d.get("port") or 9100)))
+
+    def printer_resume(self):
+        """~PS ends a pause; with cancel=true ~JA first drops every queued job."""
+        self._raw(("~JA" if self._json().get("cancel") else "") + "~PS")
+
+    def printer_network(self):
+        d = self._json()
+        printer.send_raw(zpl.network_commands(d))
+        if d.get("protocol") == "static":  # keep talking to the printer at its new address
+            save_settings({"printer_host": str(d["ip"]).strip()})
+        self._send(200, {"result": "sent"})
+
+
+def serve(listen: str = config.LISTEN, port: int = config.PORT) -> None:
+    os.makedirs(config.DATA_DIR, exist_ok=True)
+    cfg = settings()
+    print(f"labelprint {__version__} listening on http://{listen}:{port} "
+          f"(printer: {cfg['printer_host'] or 'not configured'}, data: {config.DATA_DIR})", file=sys.stderr, flush=True)
+    ThreadingHTTPServer.address_family = socket.AF_INET6 if ":" in listen else socket.AF_INET
+    ThreadingHTTPServer((listen, port), Handler).serve_forever()

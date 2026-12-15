@@ -1,0 +1,23 @@
+# labelprint - quick start:  docker compose up -d   then open http://<this-host>:8090
+services:
+  labelprint:
+    image: ${LABELPRINT_IMAGE:-ghcr.io/flol0/labelprint:latest}
+    restart: unless-stopped
+    ports:
+      - "${BIND_ADDR:-0.0.0.0}:${HTTP_PORT:-8090}:8090"
+    environment:
+      # Everything below can also be changed later in the web UI (Settings); the UI wins.
+      PRINTER_HOST: "${PRINTER_HOST:-}"       # e.g. 192.168.1.50
+      # LABEL_SIZES: "100x150,50.8x25.4"      # label sizes offered (mm)
+      # DPI: "203"
+      # API_TOKEN: "change-me"                # protects /api/* if the UI is reachable by others
+    volumes:
+      - labelprint-data:/data                 # settings and shop profiles
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+volumes:
+  labelprint-data:

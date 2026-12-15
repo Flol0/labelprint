@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1f6a78">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Labels">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
+<link rel="preload" href="fonts/Inter-Bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<title>labelprint</title>
+</head>
+<body>
+<main>
+<header>
+  <h1><img src="icon.svg" alt="">labelprint</h1>
+  <nav id="tabs">
+    <button data-tab="ship" class="on">Shipping label</button>
+    <button data-tab="design">Designer</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+  <button class="alt" id="powerBtn" hidden>⏻ Turn printer on</button>
+  <span class="pill" id="status"><i></i><span>Checking…</span></span>
+</header>
+
+<div class="card banner" id="setupBanner">
+  <p><b>Welcome!</b> No printer is set up yet, so nothing will be printed. Connect your Zebra printer first.</p>
+  <button id="setupBtn">Set up printer</button>
+</div>
+
+<!-- ============================================================ shipping label -->
+<section id="ship" class="on">
+  <div class="card">
+    <div id="drop"><b>Choose a PDF or image</b>or drop it here · paste works too · photos and screenshots are fine</div>
+    <input type="file" id="file" accept="application/pdf,image/png,image/jpeg">
+  </div>
+  <div id="work" class="cols">
+    <div class="col">
+      <div class="card">
+        <h2>1 · Select the label</h2>
+        <div id="detect"></div>
+        <div id="stage"><img id="page" alt=""><div id="box"></div></div>
+        <p class="hint">Drag a rectangle around the label. Without a selection the content is cropped automatically.</p>
+        <div class="row">
+          <div><label for="profile">Profile</label><select id="profile"></select></div>
+          <div><label for="rotate">Rotate</label><select id="rotate"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></div>
+          <div class="narrow"><label for="pageSel">Page</label><select id="pageSel"></select></div>
+        </div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card">
+        <h2>2 · Preview &amp; print</h2>
+        <div class="paper"><img id="preview" alt="Preview"></div>
+        <p class="hint" id="shipSizeHint"></p>
+        <div class="row printRow" style="align-items:end">
+          <div class="narrow"><label for="shipCopies">Copies</label><input id="shipCopies" type="number" inputmode="numeric" min="1" max="500" value="1"></div>
+          <div><button id="printShip" style="margin:0">Print</button></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2 id="profileTitle">Save as profile</h2>
+        <p class="sub">Remembers crop, rotation and page. Next time the shop is recognised by its keywords (PDF text, or OCR for images).</p>
+        <div class="row">
+          <div><label for="profileName">Name</label><input id="profileName" placeholder="e.g. DHL return" autocapitalize="words"></div>
+          <div><label for="profileKeywords">Keywords (comma separated)</label><input id="profileKeywords" placeholder="dhl, paket" autocapitalize="none" autocorrect="off"></div>
+        </div>
+        <button class="alt" id="saveProfile">Save profile</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ designer -->
+<section id="design">
+  <div class="card" id="designPreviewCard">
+    <div class="designPreview"><div class="canvasWrap" id="canvasWrap"><canvas id="designCanvas" width="10" height="10"></canvas><div id="overlay"></div></div></div>
+    <p class="hint" id="designInfo"></p>
+    <p class="result bad" id="designError"></p>
+    <div class="row printRow" style="align-items:end">
+      <div class="narrow"><label for="designCopies">Copies</label><input id="designCopies" type="number" inputmode="numeric" min="1" max="500" value="1"></div>
+      <div><button id="printDesign" style="margin:0">Print</button></div>
+    </div>
+  </div>
+  <div class="col">
+    <div class="card" id="designsCard">
+      <h2>My designs</h2>
+      <div class="chips scroller" id="designList"></div>
+      <div class="row" style="align-items:end">
+        <div><label for="designName">Save current design as</label><input id="designName" placeholder="e.g. Pantry jar"></div>
+        <div class="narrow"><button class="alt" id="saveDesign" style="margin:0">Save</button></div>
+      </div>
+      <details class="more"><summary>Share designs</summary>
+        <div class="btns"><button class="alt" id="exportDesigns">Export file</button><button class="alt" id="importDesigns">Import file</button></div>
+      </details>
+      <input type="file" id="importDesignsFile" accept="application/json,.json" hidden>
+    </div>
+    <div class="card">
+      <h2>Layout</h2>
+      <div class="templates scroller" id="templates"></div>
+      <label for="designSize">Label size</label><select id="designSize"></select>
+      <button class="alt" id="customize" type="button">✥ Customize – move &amp; resize elements</button>
+      <div class="btns" id="freeBar" hidden>
+        <button class="alt" id="undo" type="button">↶ Undo</button>
+        <button class="alt" id="backToTemplate" type="button">Back to template</button>
+      </div>
+    </div>
+    <div class="card" id="elementsCard" hidden>
+      <h2>Elements</h2>
+      <p class="sub">Drag in the preview to move, drag the round corner to resize, tap to edit.<span class="pcOnly"> Keys: arrows move, Delete removes, Ctrl/⌘+Z undoes.</span></p>
+      <div class="addBar" id="addBar"></div>
+      <div class="chips" id="elementList" style="margin-top:.7rem"></div>
+      <div id="props"></div>
+    </div>
+    <div class="card" id="contentCard">
+      <h2>Content</h2>
+      <div data-field="icon">
+        <label>Icon</label>
+        <button class="alt iconBtn" id="iconBtn" type="button"><span id="iconPreview"></span><span id="iconName">Choose icon</span></button>
+      </div>
+      <div data-field="title"><label for="dTitle">Title</label><input id="dTitle" placeholder="e.g. Screws M4"></div>
+      <div data-field="subtitle"><label for="dSubtitle">Subtitle</label><input id="dSubtitle" placeholder="e.g. Shelf B3"></div>
+      <div data-field="text"><label for="dText">Text</label><textarea id="dText" rows="3" placeholder="One or more lines"></textarea></div>
+      <div data-field="qr"><label for="dQr">QR code content</label><input id="dQr" placeholder="https://… or any text" autocapitalize="none" autocorrect="off"></div>
+      <div data-field="barcode"><label for="dBarcode">Barcode (Code 128)</label><input id="dBarcode" placeholder="e.g. BOX-0042" autocapitalize="none" autocorrect="off"></div>
+      <div data-field="wifi">
+        <div class="row">
+          <div><label for="dSsid">Network name (SSID)</label><input id="dSsid" autocapitalize="none" autocorrect="off"></div>
+          <div class="narrow" style="flex-basis:8rem"><label for="dSec">Security</label><select id="dSec"><option value="WPA">WPA/WPA2/WPA3</option><option value="WEP">WEP</option><option value="nopass">None</option></select></div>
+        </div>
+        <label for="dPass">Password</label><input id="dPass" autocapitalize="none" autocorrect="off" spellcheck="false">
+        <div class="toggles">
+          <label class="toggle"><input type="checkbox" id="dShowPass" checked> Print password as text</label>
+          <label class="toggle"><input type="checkbox" id="dHidden"> Hidden network</label>
+        </div>
+      </div>
+      <p class="hint">Tip: <code>{date}</code> prints today's date.</p>
+    </div>
+    <div class="card" id="styleCard">
+      <h2>Style</h2>
+      <div class="toggles" style="margin-top:0">
+        <label class="toggle tplOnly"><input type="checkbox" id="designBorder"> Border</label>
+        <label class="toggle"><input type="checkbox" id="designInvert"> White on black</label>
+        <label class="toggle tplOnly"><input type="checkbox" id="designHeavy" checked> Extra bold title</label>
+      </div>
+      <div class="tplOnly">
+        <label for="designAlign">Text alignment</label>
+        <div class="seg" id="alignSeg"><button type="button" class="alt" data-align="left">Left</button><button type="button" class="alt" data-align="center">Centered</button></div>
+        <select id="designAlign" hidden><option value="left">Left</option><option value="center">Centered</option></select>
+        <div class="row" id="sizeSliders">
+          <div><label for="titlePt">Title size <span id="titlePtVal">Auto</span></label><input id="titlePt" type="range" min="0" max="96" step="1" value="0"></div>
+          <div><label for="textPt">Text size <span id="textPtVal">Auto</span></label><input id="textPt" type="range" min="0" max="96" step="1" value="0"></div>
+        </div>
+        <p class="hint" id="sizeHint">Slider far left = Auto (text fills its area), otherwise a fixed size in points.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="modal" id="iconModal" hidden>
+  <div class="modalBox">
+    <div class="row" style="align-items:center">
+      <div><input id="iconSearch" placeholder="Search icons (e.g. fragile, kitchen, tools)" autocapitalize="none" autocorrect="off"></div>
+      <div class="narrow"><button class="alt" id="iconClose" style="margin:0">Close</button></div>
+    </div>
+    <div class="iconGrid" id="iconGrid"></div>
+  </div>
+</div>
+
+<!-- ============================================================ settings -->
+<section id="settings">
+  <div class="card" id="printerCard">
+    <h2>Printer</h2>
+    <div class="row">
+      <div><label for="host">IP address or hostname</label><input id="host" placeholder="e.g. 192.168.1.50" autocapitalize="none" autocorrect="off"></div>
+      <div class="narrow"><label for="port">Port</label><input id="port" type="number" inputmode="numeric" value="9100"></div>
+    </div>
+    <div class="btns"><button class="alt" id="testPrinter">Test connection</button><button id="savePrinter">Save</button></div>
+    <p class="result" id="testResult"></p>
+    <label for="cidr">Find printers in a network</label>
+    <div class="row">
+      <div><input id="cidr" placeholder="e.g. 192.168.1.0/24" autocapitalize="none" autocorrect="off"></div>
+      <div class="narrow"><button class="alt" id="scan" style="margin:0;height:100%">Search</button></div>
+    </div>
+    <div class="chips" id="found" style="margin-top:.6rem"></div>
+    <p class="hint">Looks for an open port 9100 (raw printing). Private networks up to /22 only.</p>
+    <label>Actions</label>
+    <div class="btns" style="margin-top:0">
+      <button class="alt" id="testLabel">Print test label</button>
+      <button class="alt" id="resume">Resume (unpause)</button>
+      <button class="alt" id="clearQueue">Clear queue</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Labels &amp; print quality</h2>
+    <label>Label sizes on your rolls (width × height, mm)</label>
+    <div class="chips" id="sizes"></div>
+    <div class="row" style="margin-top:.6rem">
+      <div><input id="newSize" placeholder="e.g. 100x150" autocapitalize="none" autocorrect="off"></div>
+      <div class="narrow"><button class="alt" id="addSize" style="margin:0;height:100%">Add</button></div>
+    </div>
+    <div class="row">
+      <div><label for="shipSize">Shipping labels print on</label><select id="shipSize"></select></div>
+      <div><label for="dpi">Printer resolution</label><select id="dpi"><option value="203">203 dpi (8 dots/mm)</option><option value="300">300 dpi (12 dots/mm)</option><option value="152">152 dpi (6 dots/mm)</option><option value="600">600 dpi (24 dots/mm)</option></select></div>
+    </div>
+    <div class="row">
+      <div><label for="darkness">Darkness <span id="darknessValue"></span></label><input id="darkness" type="range" min="-30" max="30" step="1" value="0"></div>
+      <div><label for="speed">Speed</label><select id="speed"><option value="0">Printer default</option><option value="2">2 – slow, darkest</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6 – fast</option></select></div>
+    </div>
+    <p class="hint">Darkness is relative to the printer's own setting (0 = unchanged). Faint print: raise darkness and/or lower the speed.</p>
+    <button id="saveLabels">Save</button>
+  </div>
+
+  <div class="card">
+    <h2>Shop profiles</h2>
+    <p class="sub">Create profiles on the Shipping label tab. Export them to share with friends.</p>
+    <div class="chips" id="profiles"></div>
+    <div class="btns"><button class="alt" id="exportProfiles">Export</button><button class="alt" id="importProfiles">Import</button></div>
+    <input type="file" id="importFile" accept="application/json,.json">
+  </div>
+
+  <div class="card">
+    <h2>Power (Home Assistant)</h2>
+    <p class="sub">Optional: switch the smart plug your printer is connected to. Adds a "Turn printer on" button to the top bar.</p>
+    <label for="haUrl">Home Assistant URL</label><input id="haUrl" placeholder="http://homeassistant.local:8123" autocapitalize="none" autocorrect="off">
+    <label for="haToken">Long-lived access token</label><input id="haToken" type="password" autocomplete="off" placeholder="paste token">
+    <label for="haEntity">Entity ID of the plug</label><input id="haEntity" placeholder="switch.label_printer" autocapitalize="none" autocorrect="off">
+    <div class="btns"><button id="saveHa">Save</button><button class="alt" id="testHa">Test</button></div>
+    <div class="btns"><button class="alt" id="haOn">Turn on</button><button class="alt" id="haOff">Turn off</button></div>
+    <p class="result" id="haResult"></p>
+    <p class="hint">Create the token in Home Assistant under Profile → Security → Long-lived access tokens. It is stored on the server only.</p>
+  </div>
+
+  <div class="card">
+    <h2>Install as app</h2>
+    <p class="sub">labelprint can live on your home screen like an app.</p>
+    <ul class="steps">
+      <li><b>iPhone / iPad (Safari):</b> Share button <span aria-hidden="true">⬆︎</span> → <i>Add to Home Screen</i>.</li>
+      <li><b>Android (Chrome):</b> menu ⋮ → <i>Install app</i> / <i>Add to Home screen</i>.</li>
+      <li><b>PC (Chrome / Edge):</b> install icon in the address bar.</li>
+    </ul>
+    <button class="alt" id="installBtn" hidden>Install now</button>
+    <p class="hint">Installing from Chrome/Edge needs HTTPS (or localhost).</p>
+  </div>
+
+  <details class="card">
+    <summary><h2>Printer configuration</h2></summary>
+    <p class="sub" style="margin-top:.6rem">Changes the printer itself (saved in the printer). Leave a field on "unchanged" to keep it.</p>
+    <div class="row">
+      <div><label for="cfgMedia">Media</label><select id="cfgMedia"><option value="">unchanged</option><option value="gap">Labels with gap</option><option value="mark">Labels with black mark</option><option value="continuous">Continuous</option></select></div>
+      <div><label for="cfgMethod">Print method</label><select id="cfgMethod"><option value="">unchanged</option><option value="direct">Direct thermal (no ribbon)</option><option value="transfer">Thermal transfer (ribbon)</option></select></div>
+      <div><label for="cfgMode">Output</label><select id="cfgMode"><option value="">unchanged</option><option value="tear">Tear off</option><option value="peel">Peel off</option></select></div>
+    </div>
+    <button id="applyConfig">Apply &amp; save on printer</button>
+    <div class="btns"><button class="alt" id="calibrate">Calibrate</button><button class="alt" id="configLabel">Print configuration label</button></div>
+    <p class="hint">Calibration measures label length and gap and feeds a few labels. Do it after loading a different roll.</p>
+  </details>
+
+  <details class="card" id="networkCard">
+    <summary><h2>Printer network</h2></summary>
+    <p class="result" id="netInfo"></p>
+    <div class="row">
+      <div><label for="netProto">Addressing</label><select id="netProto"><option value="static">Static IP</option><option value="dhcp">DHCP</option></select></div>
+    </div>
+    <div id="netStatic">
+      <div class="row">
+        <div><label for="netIp">IP address</label><input id="netIp" autocapitalize="none" autocorrect="off"></div>
+        <div><label for="netMask">Subnet mask</label><input id="netMask" autocapitalize="none" autocorrect="off"></div>
+      </div>
+      <label for="netGw">Gateway</label><input id="netGw" autocapitalize="none" autocorrect="off">
+    </div>
+    <button class="alt" id="applyNet">Change printer network</button>
+    <p class="hint">The printer restarts and is unreachable for about 30 seconds. With a static IP the new address is taken over here automatically; with DHCP you have to find the printer again.</p>
+  </details>
+</section>
+
+<footer id="footer">labelprint</footer>
+</main>
+<div id="toast" role="status"></div>
+<script src="vendor/qrcode.js"></script>
+<script src="vendor/jsbarcode.code128.min.js"></script>
+<script src="app.js"></script>
+<script src="designer.js"></script>
+</body>
+</html>

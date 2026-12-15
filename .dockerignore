@@ -1,0 +1,15 @@
+.git
+.gitignore
+.gitlab-ci.yml
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+data
+.env
+docs
+examples
+scripts
+README.md
+compose.yaml
+.github
