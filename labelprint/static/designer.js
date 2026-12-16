@@ -14,7 +14,7 @@
     "big-icon": { name: "Big icon", icon: "star", fields: ["icon", "title"] },
     "text": { name: "Text", icon: "file-text", fields: ["title", "text"] },
     "sign": { name: "Sign", icon: "triangle-alert", fields: ["icon", "title", "text"] },
-    "asn": { name: "ASN (Paperless)", icon: "archive", fields: ["asnStart", "subtitle"], needs: "paperless" },
+    "asn": { name: "ASN label", icon: "archive", fields: ["asnStart", "subtitle"] },
   };
   const ELEMENT_TYPES = {
     text: { name: "Text", icon: "file-text" }, icon: { name: "Icon", icon: "star" }, qr: { name: "QR", icon: "qr-code" },
@@ -288,10 +288,16 @@
 
   // ---------------------------------------------------------------- render
   let renderSeq = 0;
+  let asnFailedAt = 0;
   async function render() {
     if (!cfg) return;
     const seq = ++renderSeq;
     await Promise.all([fontsReady, iconsReady]);
+    // an ASN label needs its number, however the design was opened (layout, My designs, history, free layout)
+    if (usesAsn() && !currentAsn && Date.now() - asnFailedAt > 10000) {
+      if (!(await fetchAsn())) asnFailedAt = Date.now();
+      if (seq !== renderSeq) return;
+    }
     const { w, h, size, mmW, mmH, dpi } = sizeDots();
     const off = document.createElement("canvas");
     off.width = w; off.height = h;
@@ -600,7 +606,7 @@
   $("designSize").onchange = () => set({ size: $("designSize").value });
 
   function buildTemplates() {
-    $("templates").innerHTML = Object.entries(TEMPLATES).filter(([, t]) => !t.needs || (cfg && cfg.paperless_configured)).map(([id, t]) =>
+    $("templates").innerHTML = Object.entries(TEMPLATES).map(([id, t]) =>
       `<button type="button" class="alt" data-t="${id}">${svgTag(t.icon, 22)}<span>${t.name}</span></button>`).join("");
     $("templates").querySelectorAll("button").forEach((b) => (b.onclick = () => {
       if (state.mode === "free" && !confirm("Switch to this template? Your custom layout is discarded.")) return;
@@ -647,10 +653,10 @@
   $("printDesign").onclick = async () => (await ensurePrinterReady($("printDesign"), sizeDots().size)) && busy($("printDesign"), async () => {
     const copies = +$("designCopies").value || 1;
     if (usesAsn()) {                                             // consecutive numbers, starting at a freshly fetched one
-      if (!(await fetchAsn())) throw new Error($("designError").textContent || "Could not get the next ASN from Paperless");
+      if (!(await fetchAsn())) throw new Error($("designError").textContent || "Could not get the next ASN");
       const manual = parseInt($("dAsnStart").value, 10);
       if (manual > 0 && manual < currentAsn.number &&
-          !confirm(`${asnText(manual)} was already printed or is used in Paperless. Print it again?`)) return;
+          !confirm(`${asnText(manual)} was already printed${currentAsn.source === "paperless" ? " or is used in Paperless" : ""}. Print it again?`)) return;
       const start = manual > 0 ? manual : currentAsn.number;
       let last = null;
       for (let i = 0; i < copies; i++) {
@@ -672,7 +678,10 @@
     }
     await render();
     if ($("designError").textContent) throw new Error($("designError").textContent);
-    const title = $("designName").value.trim() || fill(state.title) || (state.mode === "free" ? "Custom label" : TEMPLATES[state.template].name);
+    // the label's own title first; the design name only while the loaded design is unchanged
+    const saved = designs[$("designName").value.trim()];
+    const title = fill(state.title).split("\n")[0].trim() || (saved && JSON.stringify(saved) === JSON.stringify(state) ? $("designName").value.trim() : "") ||
+      (state.mode === "free" ? "Custom label" : TEMPLATES[state.template].name);
     printed(await api("/api/print-image", { method: "POST", json: {
       png: canvas.toDataURL("image/png"), size: canvas.dataset.size, copies, title, design: state } }));
   });
@@ -772,7 +781,7 @@
     },
     sizesChanged() {
       buildTemplates();
-      if (usesAsn() && !currentAsn && cfg.paperless_configured) fetchAsn().then(later);
+      if (usesAsn() && !currentAsn) fetchAsn().then(later);
       $("designSize").innerHTML = cfg.label_sizes.map((s) => `<option value="${s}">${fmtSize(s)}</option>`).join("");
       if (!state.size || !cfg.label_sizes.includes(state.size)) state.size = cfg.label_sizes[cfg.label_sizes.length - 1];
       syncForm(); later();

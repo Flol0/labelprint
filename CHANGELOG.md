@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.1.1 – 2026-12-16
+
+### New
+- **ASN labels without Paperless**: the *ASN label* layout is always available. labelprint counts on by itself;
+  *Settings › ASN labels › Next number* sets where it continues. With Paperless-ngx connected, the higher of
+  Paperless' next number and the local counter is used, as before.
+
+### Fixed
+- An ASN design opened from *My designs* or the history showed `ASN-----` instead of the next number until the
+  page was reloaded.
+- History entries of designer labels could carry the name of a previously loaded design instead of the label's title.
+- The ASN buttons in the settings no longer wrap into a second row.
+
+### Docs
+- Current screenshots in the README, including the history; GitHub releases are created automatically from this changelog.
+
 ## 1.1.0 – 2026-12-16
 
 ### New

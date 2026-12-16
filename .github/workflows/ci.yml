@@ -1,4 +1,4 @@
-# Tests on every push / pull request. The multi-arch image (amd64 + arm64) is built on every push to
+# Tests on every push / pull request. A version tag also gets a GitHub release with its CHANGELOG section. The multi-arch image (amd64 + arm64) is built on every push to
 # main as a check, and published to ghcr.io/<owner>/labelprint as :<version> and :latest only for a
 # version tag (v1.2.3).
 name: ci
@@ -8,6 +8,11 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  workflow_dispatch:                    # create the GitHub release for an existing tag by hand
+    inputs:
+      tag:
+        description: "Existing version tag, e.g. v1.1.0"
+        required: true
 
 permissions:
   contents: read
@@ -75,3 +80,46 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # actions/checkout cannot fetch from SHA-256 repositories (this one is), so check out by hand
+      - name: Checkout (SHA-256 repository)
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' '${{ github.token }}' | base64 -w0)" \
+            fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - name: Create or update releases (this tag, plus older tags from CHANGELOG.md without a release)
+        run: |
+          repo="${{ github.repository }}"
+          owner="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          notes() {   # $1 = version: its CHANGELOG section plus the docker pull line
+            awk -v v="$1" '/^## /{p = ($2 == v)} p' CHANGELOG.md | tail -n +2 > notes.md
+            test -s notes.md || return 1
+            printf '\n### Docker\n\n```bash\ndocker pull ghcr.io/%s/labelprint:%s\n```\n\nImages for amd64 and arm64 (Raspberry Pi with a 64-bit OS).\n' "$owner" "$1" >> notes.md
+          }
+          # older versions first, so that the current tag ends up as "Latest"
+          for v in $(awk '/^## [0-9]/{print $2}' CHANGELOG.md | tac); do
+            t="v$v"
+            [ "$t" = "$TAG" ] && continue
+            gh api "repos/$repo/git/ref/tags/$t" >/dev/null 2>&1 || continue        # no such tag
+            gh release view "$t" --repo "$repo" >/dev/null 2>&1 && continue          # already released
+            notes "$v" && gh release create "$t" --repo "$repo" --verify-tag --latest=false --title "labelprint $v" --notes-file notes.md
+          done
+          version="${TAG#v}"
+          notes "$version" || { echo "No section '## $version' in CHANGELOG.md"; exit 1; }
+          if gh release view "$TAG" --repo "$repo" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$repo" --title "labelprint $version" --notes-file notes.md
+          else
+            gh release create "$TAG" --repo "$repo" --verify-tag --latest --title "labelprint $version" --notes-file notes.md
+          fi

@@ -286,16 +286,21 @@
       <p class="hint">Create the token in Home Assistant under Profile → Security → Long-lived access tokens. It is stored on the server only.</p>
     </div>
     <div class="card">
-      <h2>Paperless-ngx (ASN labels)</h2>
-      <p class="sub">Optional: the designer gets an "ASN" layout that prints the next free archive serial number from Paperless – one label right before you scan a document.</p>
-      <label for="plUrl">Paperless URL</label><input id="plUrl" placeholder="https://paperless.example.com" autocapitalize="none" autocorrect="off">
+      <h2>ASN labels</h2>
+      <p class="sub">The designer's "ASN label" layout prints consecutive archive serial numbers, e.g. one label right before you scan a document. labelprint counts on by itself; with Paperless-ngx connected it also asks Paperless for its next free number.</p>
+      <div class="row" style="align-items:end">
+        <div><label for="asnNext">Next number</label><input id="asnNext" type="number" inputmode="numeric" min="1"></div>
+        <div class="narrow"><button class="alt" id="setAsnNext" style="margin:0">Set</button></div>
+      </div>
+      <p class="hint" id="asnInfo"></p>
+      <label for="plUrl">Paperless-ngx URL (optional)</label><input id="plUrl" placeholder="https://paperless.example.com" autocapitalize="none" autocorrect="off">
       <label for="plToken">API token</label><input id="plToken" type="password" autocomplete="off" placeholder="paste token">
       <div class="row">
         <div><label for="plPrefix">Prefix</label><input id="plPrefix" placeholder="ASN" autocapitalize="characters" autocorrect="off"></div>
         <div class="narrow"><label for="plDigits">Digits</label><input id="plDigits" type="number" inputmode="numeric" min="1" max="10" value="5"></div>
         <div><label for="plCode">Code</label><select id="plCode"><option value="qr">QR code</option><option value="code128">Barcode (Code 128)</option></select></div>
       </div>
-      <div class="btns"><button id="savePl">Save</button><button class="alt" id="testPl">Test</button><button class="alt" id="resetAsn" title="Forget the numbers printed here (e.g. test prints)">Reset counter</button></div>
+      <div class="btns three"><button id="savePl">Save</button><button class="alt" id="testPl">Test</button><button class="alt" id="resetAsn" title="Forget the numbers printed here (e.g. test prints)">Reset counter</button></div>
       <p class="result" id="plResult"></p>
       <p class="hint">Token: Paperless → profile menu → My Profile → API Auth Token. In Paperless, enable ASN barcode detection (<code>PAPERLESS_CONSUMER_ENABLE_ASN_BARCODE=true</code>).</p>
     </div>

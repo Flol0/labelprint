@@ -1,4 +1,6 @@
-"""Optional: Paperless-ngx archive serial numbers (ASN) for labels printed right before scanning.
+"""Archive serial numbers (ASN) for labels printed right before scanning - optionally from Paperless-ngx.
+
+Without Paperless, labelprint simply counts on from the last number it printed (the next number can be set).
 
 Paperless does not reserve numbers: /api/documents/next_asn/ is "highest ASN in Paperless + 1". Labels printed
 before their documents are consumed would get the same number again, so the last number printed here is kept
@@ -35,6 +37,23 @@ def mark_printed(number: int) -> None:
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump({"last": int(number)}, f)
             os.replace(tmp, _state_file())
+
+
+def set_next(number: int) -> None:
+    """Make `number` the next ASN (also backwards, e.g. after test prints)."""
+    if int(number) < 1:
+        raise ValueError("the next number must be 1 or higher")
+    with _lock:
+        os.makedirs(config.DATA_DIR, exist_ok=True)
+        tmp = _state_file() + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"last": int(number) - 1}, f)
+        os.replace(tmp, _state_file())
+
+
+def configured() -> bool:
+    cfg = settings()
+    return bool(cfg["paperless_url"] and cfg["paperless_token"])
 
 
 def reset() -> int:
@@ -82,7 +101,8 @@ def fmt(number: int) -> str:
 
 
 def next_asn() -> dict:
-    from_paperless = paperless_next()
-    number = max(from_paperless, last_printed() + 1)
+    """Next ASN: max(Paperless next, last printed here + 1); without Paperless just last printed + 1."""
+    from_paperless = paperless_next() if configured() else None
+    number = max(from_paperless or 0, last_printed() + 1)
     return {"number": number, "text": fmt(number), "paperless_next": from_paperless, "last_printed": last_printed(),
-            "code": settings()["asn_code"]}
+            "code": settings()["asn_code"], "source": "paperless" if from_paperless is not None else "local"}

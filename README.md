@@ -17,7 +17,7 @@ See the [changelog](CHANGELOG.md) for what is new.
 - **Print history.** The last 50 labels with a preview: reprint exactly the same label, open it again in the designer, or turn an already printed shipping label into a shop profile.
 - **Works like an app** on iPhone, Android and desktop (add to home screen / install).
 - **Printer tools.** Find the printer in your network, test the connection, see its status (ready, paused, out of paper, head open), resume a paused printer, calibrate, change media type, print method and network settings.
-- **Paperless-ngx ASN labels.** One label with the next free archive serial number (QR or Code 128 + number), printed right before you scan a document – no duplicates, even before Paperless has seen the document.
+- **ASN labels** (archive serial numbers) with consecutive numbers as QR or Code 128, e.g. one label right before you scan a document – standalone or with the next free number from **Paperless-ngx**, never duplicated.
 - **Right roll?** Before printing, labelprint compares the label length the printer measured with the label size and warns if the wrong roll is loaded.
 - **Optional power switch.** If the printer hangs on a smart plug in Home Assistant, a "Turn printer on" button switches it on and waits until the printer is ready.
 - **REST API** for scripts and automations.
@@ -80,6 +80,8 @@ On a phone the preview stays on top while you type and *Print* sits in a bar at 
 
 ## Print history
 
+![Print history](docs/screenshots/history.png)
+
 The *History* tab lists the last printed shipping and designer labels (newest first) with a preview.
 *Reprint* sends exactly the same label again (switching the printer on first if needed). *Edit / save as profile*
 opens a shipping label with the crop that was used, so you can save it as a shop profile afterwards – the text found
@@ -118,7 +120,7 @@ Everything can be set in the web UI; environment variables only provide the defa
 | `DARKNESS`, `SPEED` | `0`, `0` | Print darkness relative to the printer (−30…30) and speed (0 = printer default) |
 | `API_TOKEN` | – | If set, `/api/*` requires `Authorization: Bearer <token>`; the UI asks for it once |
 | `HA_URL`, `HA_ENTITY`, `HA_TOKEN` | – | Home Assistant power switch (see below) |
-| `PAPERLESS_URL`, `PAPERLESS_TOKEN` | – | Paperless-ngx for ASN labels |
+| `PAPERLESS_URL`, `PAPERLESS_TOKEN` | – | Optional: Paperless-ngx for the next free ASN |
 | `ASN_PREFIX`, `ASN_DIGITS`, `ASN_CODE` | `ASN`, `5`, `qr` | ASN format; `ASN_CODE` = `qr` or `code128` |
 | `HISTORY_SIZE` | `50` | Number of printed labels kept in the history (`0` = off) |
 | `OCR_LANG` | `eng+deu` | Tesseract languages used to recognise shops in images |
@@ -127,17 +129,20 @@ Everything can be set in the web UI; environment variables only provide the defa
 
 Settings and profiles live in the `/data` volume (`settings.json`, `profiles.json`). The container runs as user id 10001; if you bind-mount a host directory instead of a volume, make it writable for that user (`chown 10001 ./data`).
 
-## Paperless-ngx ASN labels (optional)
+## ASN labels (archive serial numbers)
 
-1. In Paperless: *My Profile → API Auth Token*. Make sure ASN barcode detection is on (`PAPERLESS_CONSUMER_ENABLE_ASN_BARCODE=true`; the default prefix is `ASN`).
-2. In labelprint: *Settings → Paperless-ngx*: URL, token, prefix (`ASN`), digits (`5` → `ASN00042`) and QR code or Code 128. **Save**, **Test**.
-3. In the *Designer* choose the **ASN (Paperless)** layout (it fits the small 50.8 × 25.4 mm labels), optionally add a note, **Print**.
+1. *Settings › ASN labels*: set the **next number** (e.g. `1`), the prefix (`ASN`), digits (`5` → `ASN00042`) and QR code or Code 128.
+2. In the *Designer* choose the **ASN label** layout (it fits the small 50.8 × 25.4 mm labels), optionally add a note, **Print**.
 
-Each printed label gets a freshly fetched number. Paperless only knows its highest ASN, so labelprint also remembers the last number it
-printed (`asn.json` in the data volume) and continues after it – labels printed before their documents were scanned never repeat a number.
-To print a number again (a discarded label, a test), enter it in *Start at* – or use *Reprint* in the *History*.
-*Reset counter* (Settings › Paperless) forgets the numbers printed here, e.g. after test prints, so the next number comes from Paperless again.
-To print several at once, set *Labels* (the copies field) – e.g. 5 prints `ASN00042` … `ASN00046`; the preview shows the range. `{asn}` also works in custom layouts.
+labelprint remembers the last number it printed (`asn.json` in the data volume) and continues after it.
+*Labels* (the copies field) prints several at once with consecutive numbers – e.g. 5 prints `ASN00042` … `ASN00046`;
+*Start at* prints a chosen number again (a discarded label, a test), and *Reset counter* forgets test prints.
+`{asn}` also works in custom layouts.
+
+**With Paperless-ngx (optional):** enter the URL and an API token (*My Profile → API Auth Token*), **Save**, **Test**.
+labelprint then uses the higher of Paperless' next free ASN and its own counter, so labels printed before their documents
+were scanned never repeat a number. In Paperless, enable ASN barcode detection (`PAPERLESS_CONSUMER_ENABLE_ASN_BARCODE=true`;
+the default prefix is `ASN`).
 
 QR codes are the more robust choice on small labels: they read in any orientation and survive smudges; Code 128 needs a straight, full-width scan.
 
@@ -197,7 +202,7 @@ All endpoints are under `/api`. With `API_TOKEN` set, send `Authorization: Beare
 | `GET` / `PUT` | `/api/status`, `/api/settings` | Status + settings |
 | `GET` / `DELETE` | `/api/history`, `/api/history/<id>` | Print history; `GET …/<id>/thumb`, `POST …/<id>/reprint`, `POST …/<id>/restore` |
 | `POST` | `/api/asn/reset` | Forget locally printed ASNs |
-| `GET` | `/api/asn/next` | Next ASN `{number, text, paperless_next, last_printed}`; `/api/print-image` with `asn` marks it as used |
+| `GET` / `POST` | `/api/asn/next` | Next ASN `{number, text, source, …}`; `POST {number}` sets the next number; `/api/print-image` with `asn` marks it as used |
 | `GET` | `/healthz` | Health check |
 
 ```bash

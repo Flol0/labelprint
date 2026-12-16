@@ -52,7 +52,7 @@ const printed = (r) => toast(r.result === "dry-run" ? "No printer configured –
 function showTab(name) {
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
   document.querySelectorAll("main > section").forEach((s) => s.classList.toggle("on", s.id === name));
-  if (name === "settings") loadNetwork();
+  if (name === "settings") { loadNetwork(); loadAsnInfo(); }
   if (name === "design" && window.designer) window.designer.render();
   if (name === "history" && window.historyView) window.historyView.load();
   localStorage.setItem("labelprint.tab", name);
@@ -238,14 +238,27 @@ $("savePl").onclick = async () => {
   if (await saveSettings({ paperless_url: $("plUrl").value.trim(), paperless_token: $("plToken").value.trim(), asn_prefix: $("plPrefix").value.trim(),
     asn_digits: +$("plDigits").value || 5, asn_code: $("plCode").value }, "Paperless saved")) $("plToken").value = "";
 };
+const asnInfo = (n) => {
+  $("asnNext").placeholder = n.number;
+  $("asnInfo").textContent = `Next: ${n.text}` + (n.source === "paperless" ? ` (Paperless: ${n.paperless_next}, last printed here: ${n.last_printed || "–"})` : ` · last printed: ${n.last_printed || "–"}`);
+};
+async function loadAsnInfo() { try { asnInfo(await api("/api/asn/next")); } catch (e) { $("asnInfo").textContent = e.message; } }
 $("testPl").onclick = () => busy($("testPl"), async () => {
-  try { const n = await api("/api/asn/next"); plResult(`✓ Connected – next ASN: ${n.text} (Paperless: ${n.paperless_next}, last printed here: ${n.last_printed || "–"})`, true); }
-  catch (e) { plResult(e.message, false); }
+  try {
+    const n = await api("/api/asn/next"); asnInfo(n);
+    plResult(n.source === "paperless" ? `✓ Connected – next ASN: ${n.text}` : "No Paperless URL/token saved – numbers are counted here only.", n.source === "paperless");
+  } catch (e) { plResult(e.message, false); }
+});
+$("setAsnNext").onclick = () => busy($("setAsnNext"), async () => {
+  const n = parseInt($("asnNext").value, 10);
+  if (!(n > 0)) return toast("Enter the next number (1 or higher)", "err");
+  try { const r = await api("/api/asn/next", { method: "POST", json: { number: n } }); asnInfo(r); $("asnNext").value = ""; toast(`Next ASN: ${r.text}`); }
+  catch (e) { toast(e.message, "err"); }
 });
 
-$("resetAsn").onclick = () => confirm("Forget the ASNs printed here (e.g. test prints)? The next number then comes from Paperless again.") &&
+$("resetAsn").onclick = () => confirm("Forget the ASNs printed here (e.g. test prints)? Without Paperless the next number is 1 again.") &&
   busy($("resetAsn"), async () => {
-    try { const r = await api("/api/asn/reset", { method: "POST", json: {} }); plResult(`✓ Counter reset – next ASN: ${r.text}`, true); }
+    try { const r = await api("/api/asn/reset", { method: "POST", json: {} }); asnInfo(r); plResult(`✓ Counter reset – next ASN: ${r.text}`, true); }
     catch (e) { plResult(e.message, false); }
   });
 

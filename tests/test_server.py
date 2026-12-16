@@ -280,7 +280,7 @@ def test_paperless_asn_counter_and_media_length(base, zebra):
     assert s["media_length_dots"] == 1218                       # from the fake printer's ~HS answer
 
     n = json.loads(req(base, "/api/asn/next")[2])
-    assert n == {"number": 42, "text": "ASN00042", "paperless_next": 42, "last_printed": 0, "code": "qr"}
+    assert n == {"number": 42, "text": "ASN00042", "paperless_next": 42, "last_printed": 0, "code": "qr", "source": "paperless"}
     assert seen[-1] == ("/api/documents/next_asn/", "Token PTOKEN")
 
     buf = io.BytesIO()
@@ -307,3 +307,15 @@ def test_paperless_asn_counter_and_media_length(base, zebra):
     code, _, body = req(base, "/api/asn/next")
     assert code == 400 and b"401" in body
     pl.shutdown()
+
+
+def test_asn_without_paperless(base):
+    config.save_settings({"paperless_url": "", "paperless_token_clear": True})
+    n = json.loads(req(base, "/api/asn/next")[2])
+    assert n["source"] == "local" and n["number"] == 1 and n["text"] == "ASN00001" and n["paperless_next"] is None
+    assert json.loads(req(base, "/api/asn/next", "POST", {"number": 1043})[2])["text"] == "ASN01043"
+    from labelprint import paperless
+    paperless.mark_printed(1043)
+    assert json.loads(req(base, "/api/asn/next")[2])["number"] == 1044
+    assert req(base, "/api/asn/next", "POST", {"number": 0})[0] == 400
+    assert json.loads(req(base, "/api/asn/reset", "POST", {})[2])["number"] == 1

@@ -234,6 +234,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/designs/import": lambda: self._send(200, {"imported": designs.import_designs(self._json())}),
             "/api/print-image": self.print_image,
             "/api/asn/reset": lambda: self._send(200, {"forgotten": paperless.reset(), **paperless.next_asn()}),
+            "/api/asn/next": self.asn_set_next,
             "/api/history/": self.history_post,
             "/api/printer/test": self.printer_test,
             "/api/printer/scan": lambda: self._send(200, {"hosts": printer.scan(self._json().get("cidr", ""))}),
@@ -300,6 +301,10 @@ class Handler(BaseHTTPRequestHandler):
         if not history.delete(rest):
             raise HTTPError(404, "history entry not found")
         self._send(200, {"result": "deleted"})
+
+    def asn_set_next(self):
+        paperless.set_next(int(self._json().get("number", 0)))
+        self._send(200, paperless.next_asn())
 
     def print_text(self):
         label = text_label_zpl(self._json())
