@@ -9,7 +9,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import __version__, config, designs, homeassistant, printer, shipping, zpl
+from . import __version__, config, designs, history, homeassistant, paperless, printer, shipping, zpl
 from .config import HOST_RE, public_settings, save_settings, settings, size_mm
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -45,12 +45,17 @@ def render_args(d: dict) -> dict:
 def print_upload(uid: str, d: dict) -> str:
     copies = zpl.check_copies(d.get("copies", 1))
     w, h = label_dots()
-    img = shipping.render(shipping.load_upload(uid), w, h, **render_args(d))
-    return printer.print_label(zpl.image_label(img, copies))
+    data = shipping.read_upload(uid)
+    img, used = shipping.render_with_params(shipping.Source(data), w, h, **render_args(d))
+    result = printer.print_label(zpl.image_label(img, copies))
+    title = used["profile"] or str(d.get("name") or "").strip() or "Shipping label"
+    history.record("ship", img, title=title, size=settings()["ship_size"], copies=copies, result=result,
+                   source=data, render=used)
+    return result
 
 
-def image_upload_zpl(data: bytes, size: str, copies) -> str:
-    """A label rendered by the browser (designer): PNG of exactly the label's size in dots."""
+def designer_image(data: bytes, size: str):
+    """A label rendered by the browser (designer): PNG of exactly the label's size in dots -> 1-bit image."""
     import io
 
     from PIL import Image, UnidentifiedImageError
@@ -62,8 +67,7 @@ def image_upload_zpl(data: bytes, size: str, copies) -> str:
         raise ValueError("expected a PNG image")
     if img.size != (w, h):
         raise ValueError(f"image is {img.size[0]}x{img.size[1]} dots, the {size} mm label needs {w}x{h}")
-    bw = img.convert("L").point(lambda v: 255 if v > 127 else 0).convert("1", dither=Image.NONE)
-    return zpl.image_label(bw, copies)
+    return img.convert("L").point(lambda v: 255 if v > 127 else 0).convert("1", dither=Image.NONE)
 
 
 def text_label_zpl(d: dict) -> str:
@@ -159,11 +163,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self._dispatch({
             "/healthz": lambda: self._send(200, {"ok": True}),
-            "/api/status": lambda: self._send(200, {**printer.status(), **public_settings(), "version": __version__}),
+            "/api/status": lambda: self._send(200, {**printer.status(), **public_settings(), "version": __version__,
+                                                    "power": homeassistant.plug_state()}),
             "/api/profiles": lambda: self._send(200, shipping.load_profiles()),
             "/api/profiles.json": self.export_profiles,
             "/api/printer/network": lambda: self._send(200, printer.network_info()),
             "/api/designs": lambda: self._send(200, designs.load()),
+            "/api/history": lambda: self._send(200, history.entries()),
+            "/api/asn/next": lambda: self._send(200, paperless.next_asn()),
+            "/api/history/": self.history_get,
             "/api/designs.json": lambda: self._send(200, json.dumps(designs.load(), ensure_ascii=False, indent=1),
                                                     "application/json",
                                                     {"Content-Disposition": 'attachment; filename="labelprint-designs.json"'}),
@@ -200,7 +208,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, shipping.save_profile(name, d, rename_from=d.get("rename_from")))
 
     def do_DELETE(self):
-        self._dispatch({"/api/profiles/": self.delete_profile, "/api/designs/": self.delete_design})
+        self._dispatch({"/api/profiles/": self.delete_profile, "/api/designs/": self.delete_design,
+                        "/api/history": self.history_delete, "/api/history/": self.history_delete})
 
     def delete_design(self, name):
         if not designs.delete(name):
@@ -224,6 +233,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/profiles/import": lambda: self._send(200, {"imported": shipping.import_profiles(self._json())}),
             "/api/designs/import": lambda: self._send(200, {"imported": designs.import_designs(self._json())}),
             "/api/print-image": self.print_image,
+            "/api/asn/reset": lambda: self._send(200, {"forgotten": paperless.reset(), **paperless.next_asn()}),
+            "/api/history/": self.history_post,
             "/api/printer/test": self.printer_test,
             "/api/printer/scan": lambda: self._send(200, {"hosts": printer.scan(self._json().get("cidr", ""))}),
             "/api/printer/resume": self.printer_resume,
@@ -240,10 +251,55 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, {"result": print_upload(d.get("id", ""), d)})
 
     def print_image(self):
-        """Body = PNG rendered by the designer; ?size=WxH&copies=N."""
-        size = config.parse_size(self.query.get("size") or settings()["ship_size"])
-        label = image_upload_zpl(self._body(MAX_PNG), size, self.query.get("copies", 1))
-        self._send(200, {"result": printer.print_label(label)})
+        """Designer labels. Either a raw PNG body with ?size=WxH&copies=N, or JSON
+        {png: base64, size, copies, title, design} (then the design is kept in the history)."""
+        import base64
+        if (self.headers.get("Content-Type") or "").startswith("application/json"):
+            d = json.loads(self._body(MAX_PNG * 2) or b"{}")
+            data, meta = base64.b64decode(str(d.get("png", "")).split(",")[-1]), d
+        else:
+            data, meta = self._body(MAX_PNG), self.query
+        size = config.parse_size(meta.get("size") or settings()["ship_size"])
+        copies = zpl.check_copies(meta.get("copies", 1))
+        img = designer_image(data, size)
+        result = printer.print_label(zpl.image_label(img, copies))
+        if meta.get("asn") not in (None, "") and result != "dry-run":
+            paperless.mark_printed(int(meta["asn"]))
+        design = meta.get("design") if isinstance(meta.get("design"), dict) else None
+        history.record("design", img, title=str(meta.get("title") or "Designer label"), size=size, copies=copies,
+                       result=result, design=design)
+        self._send(200, {"result": result})
+
+    # ------------------------------------------------------------------ history
+    def history_get(self, rest):
+        entry_id, _, what = rest.partition("/")
+        if what in ("thumb", "label"):
+            return self._send(200, history.image(entry_id, thumb=what == "thumb"), "image/png", {"Cache-Control": "max-age=86400"})
+        raise HTTPError(404, "not found")
+
+    def history_post(self, rest):
+        entry_id, _, action = rest.partition("/")
+        entry = history.get(entry_id)
+        if action == "reprint":
+            copies = zpl.check_copies(self._json().get("copies", 1))
+            result = printer.print_label(zpl.image_label(history.label(entry_id), copies))
+            return self._send(200, {"result": result})
+        if action == "restore":
+            if entry["kind"] == "design" and entry.get("design"):
+                return self._send(200, {"kind": "design", "design": entry["design"], "title": entry["title"]})
+            uid = shipping.store_upload(history.source(entry_id))
+            src = shipping.load_upload(uid)
+            text = " ".join(src.text(src.page((entry.get("render") or {}).get("page", 0))).split())[:400]
+            return self._send(200, {"kind": "ship", "id": uid, "pages": src.pages, "render": entry.get("render") or {},
+                                    "title": entry["title"], "text": text})
+        raise HTTPError(404, "not found")
+
+    def history_delete(self, rest=None):
+        if rest is None:
+            return self._send(200, {"deleted": history.clear()})
+        if not history.delete(rest):
+            raise HTTPError(404, "history entry not found")
+        self._send(200, {"result": "deleted"})
 
     def print_text(self):
         label = text_label_zpl(self._json())

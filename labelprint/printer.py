@@ -60,7 +60,9 @@ def probe(host: str, port: int, timeout=3) -> dict:
     out = {"online": True, "answered": bool(parts)}
     if parts:
         line1, line2 = parts[0], parts[1] if len(parts) > 1 else []
-        out.update(paper_out=len(line1) > 1 and line1[1] == b"1",
+        length = line1[3] if len(line1) > 3 else b""
+        out.update(media_length_dots=int(length) if length.isdigit() else None,   # label + gap, as measured
+                   paper_out=len(line1) > 1 and line1[1] == b"1",
                    paused=len(line1) > 2 and line1[2] == b"1",
                    head_up=len(line2) > 2 and line2[2] == b"1")
     return out

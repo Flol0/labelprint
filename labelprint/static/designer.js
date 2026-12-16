@@ -14,6 +14,7 @@
     "big-icon": { name: "Big icon", icon: "star", fields: ["icon", "title"] },
     "text": { name: "Text", icon: "file-text", fields: ["title", "text"] },
     "sign": { name: "Sign", icon: "triangle-alert", fields: ["icon", "title", "text"] },
+    "asn": { name: "ASN (Paperless)", icon: "archive", fields: ["asnStart", "subtitle"], needs: "paperless" },
   };
   const ELEMENT_TYPES = {
     text: { name: "Text", icon: "file-text" }, icon: { name: "Icon", icon: "star" }, qr: { name: "QR", icon: "qr-code" },
@@ -38,7 +39,18 @@
   const fontsReady = Promise.all(["400", "700", "900"].map((w) => document.fonts.load(`${w} 40px Inter`))).catch(() => {});
 
   const today = () => new Date().toLocaleDateString(undefined, { year: "numeric", month: "2-digit", day: "2-digit" });
-  const fill = (s) => String(s || "").replace(/\{date\}/gi, today());
+  let currentAsn = null;                                         // {number, text, ...} from /api/asn/next
+  const shownAsn = () => {
+    const manual = parseInt(($("dAsnStart") || {}).value, 10);
+    return manual > 0 && cfg ? asnText(manual) : currentAsn ? currentAsn.text : "ASN-----";
+  };
+  const fill = (s) => String(s || "").replace(/\{date\}/gi, today()).replace(/\{asn\}/gi, shownAsn());
+  const usesAsn = () => JSON.stringify(state.mode === "free" ? state.elements : { t: state.template }).includes(state.mode === "free" ? "{asn}" : '"asn"');
+  const asnText = (n) => `${cfg.asn_prefix}${String(n).padStart(cfg.asn_digits, "0")}`;
+  async function fetchAsn() {
+    try { currentAsn = await api("/api/asn/next"); } catch (e) { currentAsn = null; $("designError").textContent = e.message; }
+    return currentAsn;
+  }
   const wifiEscape = (s) => String(s || "").replace(/([\\;,:"])/g, "\\$1");
   const wifiPayload = (w) => w && w.ssid
     ? `WIFI:T:${w.sec === "nopass" ? "nopass" : w.sec || "WPA"};S:${wifiEscape(w.ssid)};` +
@@ -56,12 +68,14 @@
   // ---------------------------------------------------------------- drawing primitives
   function wrap(ctx, text, maxW) {
     const out = [];
+    out.broken = false;                                          // true if a word had to be split
     for (const para of text.split("\n")) {
       let line = "";
       for (const word of para.split(/\s+/).filter(Boolean)) {
         const test = line ? line + " " + word : word;
         if (ctx.measureText(test).width <= maxW || !line) {
           if (!line && ctx.measureText(word).width > maxW) {        // a single word too long: break it
+            out.broken = true;
             let part = "";
             for (const ch of word) {
               if (ctx.measureText(part + ch).width > maxW && part) { out.push(part); part = ch; } else part += ch;
@@ -87,12 +101,18 @@
       bestLines = wrap(ctx, text, box.w);
       lo = hi;                                                   // skip the search
     }
-    while (hi - lo > 0.5) {
-      const mid = (lo + hi) / 2;
-      ctx.font = `${weight} ${mid}px ${FONT}`;
-      const lines = wrap(ctx, text, box.w);
-      if (lines.length * mid * lh <= box.h && lines.every((l) => ctx.measureText(l).width <= box.w)) { best = mid; bestLines = lines; lo = mid; }
-      else hi = mid;
+    // largest size that fits without splitting a word; only if none exists, allow split words
+    for (const allowBreak of [false, true]) {
+      let l = lo, hh = hi, found = false;
+      while (hh - l > 0.5) {
+        const mid = (l + hh) / 2;
+        ctx.font = `${weight} ${mid}px ${FONT}`;
+        const lines = wrap(ctx, text, box.w);
+        if ((allowBreak || !lines.broken) && lines.length * mid * lh <= box.h && lines.every((x) => ctx.measureText(x).width <= box.w)) {
+          best = mid; bestLines = lines; l = mid; found = true;
+        } else hh = mid;
+      }
+      if (found || pt > 0) break;
     }
     ctx.font = `${weight} ${best}px ${FONT}`;
     ctx.textBaseline = "middle";
@@ -243,6 +263,22 @@
         add("text", b, { text: s.title, weight: titleW, align: "center", pt: s.titlePt || 0 });
       } else add("icon", box, { name: s.icon });
     } else if (t === "text") textBlock(box, s.title, s.text, s.align);
+    else if (t === "asn") {
+      const qr = !cfg || cfg.asn_code !== "code128";
+      if (qr) {
+        const [a, b] = landscape ? split(box, Math.min(box.h, box.w * 0.45) / box.w, false, gap) : split(box, 0.62, true, gap);
+        add("qr", a, { data: "{asn}" });
+        if (s.subtitle) {
+          const [c1, c2] = split(b, 0.62, true, b.h * 0.05);
+          add("text", c1, { text: "{asn}", weight: 900, align: landscape ? "left" : "center", valign: "bottom", pt: s.titlePt || 0 });
+          add("text", c2, { text: s.subtitle, weight: 400, align: landscape ? "left" : "center", valign: "top", pt: s.textPt || 0 });
+        } else add("text", b, { text: "{asn}", weight: 900, align: landscape ? "left" : "center", pt: s.titlePt || 0 });
+      } else {
+        const [a, b] = s.subtitle ? split(box, 0.22, true, gap * 0.5) : [null, box];
+        if (a) add("text", a, { text: s.subtitle, weight: 700, align: "center", pt: s.textPt || 0 });
+        add("barcode", b, { data: "{asn}" });
+      }
+    }
     return out;
   }
 
@@ -280,11 +316,28 @@
     canvas.dataset.size = size;
     $("canvasWrap").classList.toggle("wide", mmW >= mmH);
     $("designError").textContent = [...new Set(errors)].join(" · ");
-    $("designInfo").textContent = `${fmtSize(size)} · ${w} × ${h} dots at ${dpi} dpi – this is exactly what will be printed.`;
+    $("designInfo").textContent = `${fmtSize(size)} · ${w} × ${h} dots at ${dpi} dpi – this is exactly what will be printed.` +
+      (usesAsn() && currentAsn ? asnRange() : "");
     drawOverlay();
   }
   let timer;
   const later = () => { clearTimeout(timer); timer = setTimeout(render, 70); };
+  function asnRange() {
+    const n = +$("designCopies").value || 1;
+    const manual = parseInt($("dAsnStart") ? $("dAsnStart").value : "", 10);
+    if (manual > 0) return n > 1 ? ` Prints ${asnText(manual)} – ${asnText(manual + n - 1)} (chosen start).` : ` Prints ${asnText(manual)} (chosen number).`;
+    return n > 1 ? ` Prints ${currentAsn.text} – ${asnText(currentAsn.number + n - 1)}.` : ` Next ASN: ${currentAsn.text}.`;
+  }
+  /* With ASN labels "Copies" means "labels with consecutive numbers". */
+  function syncCopiesLabel() {
+    const asn = usesAsn();
+    $("designCopiesLabel").textContent = asn ? "Labels" : "Copies";
+    $("designCopies").title = asn ? "Number of labels – each gets the next ASN" : "Copies of this label";
+    const n = +$("designCopies").value || 1;
+    if (!$("printDesign").disabled) $("printDesign").textContent = asn ? (n > 1 ? `Print ${n} ASN labels` : "Print ASN label") : "Print";
+  }
+  $("designCopies").addEventListener("input", () => { syncCopiesLabel(); later(); });
+  $("dAsnStart").addEventListener("input", later);
 
   // ---------------------------------------------------------------- free layout: overlay, drag, resize
   const overlay = $("overlay");
@@ -525,6 +578,7 @@
     document.querySelectorAll("#design .tplOnly").forEach((el) => (el.hidden = free));
     $("alignSeg").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.align === state.align));
     $("canvasWrap").classList.toggle("free", free);
+    syncCopiesLabel();
     if (free) { renderElementList(); renderProps(); }
     drawOverlay();
   }
@@ -546,11 +600,12 @@
   $("designSize").onchange = () => set({ size: $("designSize").value });
 
   function buildTemplates() {
-    $("templates").innerHTML = Object.entries(TEMPLATES).map(([id, t]) =>
+    $("templates").innerHTML = Object.entries(TEMPLATES).filter(([, t]) => !t.needs || (cfg && cfg.paperless_configured)).map(([id, t]) =>
       `<button type="button" class="alt" data-t="${id}">${svgTag(t.icon, 22)}<span>${t.name}</span></button>`).join("");
     $("templates").querySelectorAll("button").forEach((b) => (b.onclick = () => {
       if (state.mode === "free" && !confirm("Switch to this template? Your custom layout is discarded.")) return;
       set({ template: b.dataset.t, mode: "template", elements: [] });
+      if (b.dataset.t === "asn") fetchAsn().then(later);
     }));
     $("addBar").innerHTML = Object.entries(ELEMENT_TYPES).map(([t, d]) =>
       `<button type="button" class="alt" data-add="${t}">${svgTag(d.icon, 18)}<span>${d.name}</span></button>`).join("");
@@ -589,12 +644,37 @@
   addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("iconModal").hidden) closeIcons(); });
 
   // ---------------------------------------------------------------- print & saved designs
-  $("printDesign").onclick = () => busy($("printDesign"), async () => {
+  $("printDesign").onclick = async () => (await ensurePrinterReady($("printDesign"), sizeDots().size)) && busy($("printDesign"), async () => {
+    const copies = +$("designCopies").value || 1;
+    if (usesAsn()) {                                             // consecutive numbers, starting at a freshly fetched one
+      if (!(await fetchAsn())) throw new Error($("designError").textContent || "Could not get the next ASN from Paperless");
+      const manual = parseInt($("dAsnStart").value, 10);
+      if (manual > 0 && manual < currentAsn.number &&
+          !confirm(`${asnText(manual)} was already printed or is used in Paperless. Print it again?`)) return;
+      const start = manual > 0 ? manual : currentAsn.number;
+      let last = null;
+      for (let i = 0; i < copies; i++) {
+        currentAsn = { ...currentAsn, number: start + i, text: asnText(start + i) };
+        const keep = $("dAsnStart").value; $("dAsnStart").value = "";   // render the loop's number, not the field
+        await render();
+        $("dAsnStart").value = keep;
+        if ($("designError").textContent) throw new Error($("designError").textContent);
+        last = await api("/api/print-image", { method: "POST", json: {
+          png: canvas.toDataURL("image/png"), size: canvas.dataset.size, copies: 1, asn: currentAsn.number,
+          title: currentAsn.text, design: state } });
+      }
+      const printedText = currentAsn.text;
+      $("dAsnStart").value = "";                                  // back to "next free number"
+      printed(last);
+      if (last.result !== "dry-run") toast(copies > 1 ? `Printed ${copies} ASN labels up to ${printedText}` : `Printed ${printedText}`);
+      await fetchAsn(); later();
+      return;
+    }
     await render();
     if ($("designError").textContent) throw new Error($("designError").textContent);
-    const blob = await new Promise((r) => canvas.toBlob(r, "image/png"));
-    const q = new URLSearchParams({ size: canvas.dataset.size, copies: +$("designCopies").value || 1 });
-    printed(await api("/api/print-image?" + q, { method: "POST", body: blob }));
+    const title = $("designName").value.trim() || fill(state.title) || (state.mode === "free" ? "Custom label" : TEMPLATES[state.template].name);
+    printed(await api("/api/print-image", { method: "POST", json: {
+      png: canvas.toDataURL("image/png"), size: canvas.dataset.size, copies, title, design: state } }));
   });
 
   async function loadDesigns() {
@@ -684,7 +764,15 @@
   // ---------------------------------------------------------------- public hooks for app.js
   window.designer = {
     render,
+    load(design, name = "") {
+      state = { ...DEFAULT, ...design };
+      $("designName").value = name;
+      selected = -1; history.length = 0; $("undo").disabled = true;
+      store(); syncForm(); render(); loadDesigns();
+    },
     sizesChanged() {
+      buildTemplates();
+      if (usesAsn() && !currentAsn && cfg.paperless_configured) fetchAsn().then(later);
       $("designSize").innerHTML = cfg.label_sizes.map((s) => `<option value="${s}">${fmtSize(s)}</option>`).join("");
       if (!state.size || !cfg.label_sizes.includes(state.size)) state.size = cfg.label_sizes[cfg.label_sizes.length - 1];
       syncForm(); later();

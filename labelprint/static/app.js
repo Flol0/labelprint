@@ -54,6 +54,7 @@ function showTab(name) {
   document.querySelectorAll("main > section").forEach((s) => s.classList.toggle("on", s.id === name));
   if (name === "settings") loadNetwork();
   if (name === "design" && window.designer) window.designer.render();
+  if (name === "history" && window.historyView) window.historyView.load();
   localStorage.setItem("labelprint.tab", name);
 }
 document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
@@ -82,6 +83,8 @@ function fillSettingsForm() {
   $("haUrl").value = cfg.ha_url;
   $("haEntity").value = cfg.ha_entity;
   $("haToken").placeholder = cfg.ha_token_set ? "saved – leave empty to keep" : "paste token";
+  $("plUrl").value = cfg.paperless_url; $("plPrefix").value = cfg.asn_prefix; $("plDigits").value = cfg.asn_digits; $("plCode").value = cfg.asn_code;
+  $("plToken").placeholder = cfg.paperless_token_set ? "saved – leave empty to keep" : "paste token";
 }
 
 async function refreshStatus(full = false) {
@@ -91,9 +94,18 @@ async function refreshStatus(full = false) {
   cfg = s;
   if (first || full) { fillSizes(); fillSettingsForm(); }
   $("footer").textContent = `labelprint ${s.version}`;
-  $("powerBtn").hidden = !s.ha_configured || (s.mode === "live" && s.online);
+  const ha = s.ha_configured;
+  const plugOff = ha && s.power === "off";
+  const starting = ha && !s.online && Date.now() - poweredOnAt < 90000;
+  s.canPowerOn = ha && s.mode === "live" && !s.online && !starting;   // off, or on but not answering
+  $("powerBanner").classList.toggle("on", s.canPowerOn);
+  $("powerBanner").querySelector("b").textContent = plugOff ? "The printer is switched off." : "The printer is not answering.";
   $("setupBanner").classList.toggle("on", s.mode === "dry-run");
+  $("status").disabled = !ha || s.mode === "dry-run";
+  $("status").title = !ha ? "" : s.online ? "Turn the printer off" : "Turn the printer on";
   if (s.mode === "dry-run") setPill("warn", "No printer set up");
+  else if (plugOff && !s.online) setPill("off", "Printer off");
+  else if (starting) setPill("warn", "Starting…");
   else if (!s.online) setPill("bad", "Printer offline");
   else if (s.paper_out) setPill("warn", "Out of paper");
   else if (s.head_up) setPill("warn", "Print head open");
@@ -132,7 +144,7 @@ $("scan").onclick = () => busy($("scan"), async () => {
     $("host").value = c.dataset.host; $("port").value = 9100; $("testPrinter").click();
   }));
 });
-$("testLabel").onclick = () => busy($("testLabel"), async () => printed(await api("/api/print", {
+$("testLabel").onclick = async () => (await ensurePrinterReady($("testLabel"), cfg.ship_size)) && busy($("testLabel"), async () => printed(await api("/api/print", {
   method: "POST", json: { title: "Test label", lines: ["labelprint " + (cfg ? cfg.version : ""), new Date().toLocaleString()],
     barcode: "TEST-0001", qr: location.origin, size: cfg && cfg.ship_size } })));
 $("resume").onclick = () => busy($("resume"), async () => { await api("/api/printer/resume", { method: "POST", json: {} }); toast("Resumed"); setTimeout(refreshStatus, 1500); });
@@ -157,22 +169,85 @@ $("testHa").onclick = () => busy($("testHa"), async () => {
   try { const j = await api("/api/ha/test", { method: "POST", json: {} }); haResult(`✓ Connected – ${j.name || j.entity}: ${j.state}`, true); }
   catch (e) { haResult(e.message, false); }
 });
+let poweredOnAt = 0;
+/* Switch the plug; for "on" wait until the printer answers. Resolves true when it is ready. */
 async function power(action, btn) {
-  await busy(btn, async () => {
+  let ready = false;
+  // the status pill shows the progress itself; other buttons get a spinner
+  const run = btn === $("status")
+    ? async (fn) => { btn.disabled = true; setPill("warn", action === "on" ? "Starting…" : "Switching off…");
+        try { await fn(); } catch (e) { toast(e.message, "err"); } finally { await refreshStatus(); } }
+    : (fn) => busy(btn, fn);
+  await run(async () => {
     await api("/api/power", { method: "POST", json: { action } });
-    if (action === "off") return toast("Plug switched off");
-    toast("Plug on – waiting for the printer…");
-    for (let i = 0; i < 20; i++) {
+    if (action === "off") { poweredOnAt = 0; toast("Printer switched off"); await refreshStatus(); return; }
+    poweredOnAt = Date.now();
+    toast("Printer is starting…");
+    await refreshStatus();
+    for (let i = 0; i < 30; i++) {
       await new Promise((r) => setTimeout(r, 3000));
       await refreshStatus();
-      if (cfg.online) return toast("Printer is ready ✓");
+      if (cfg.online) { ready = true; poweredOnAt = 0; toast("Printer is ready ✓"); return; }
     }
-    toast("The printer did not come online within a minute", "err");
+    poweredOnAt = 0;
+    await refreshStatus();
+    toast("The printer did not come online within 90 seconds", "err");
   });
+  return ready;
 }
+
+/* Before printing: if the printer is off (and Home Assistant can switch it), offer to turn it on first;
+   then compare the label length the printer measured with the size about to be printed. */
+async function ensurePrinterReady(btn, size) {
+  if (!(await ensurePowered(btn))) return false;
+  return size ? checkMedia(size) : true;
+}
+
+async function checkMedia(size) {
+  try { await refreshStatus(); } catch { return true; }
+  const m = cfg && cfg.online ? cfg.media_length_dots : null;  // label + gap, measured by the printer
+  if (!m) return true;
+  const dots = (mm) => Math.round(mm / 25.4 * cfg.dpi);
+  const h = dots(+size.split("x")[1]);
+  if (m >= h - dots(2) && m <= h + dots(8)) return true;
+  const loaded = cfg.label_sizes.find((s) => { const x = dots(+s.split("x")[1]); return m >= x - dots(2) && m <= x + dots(8); });
+  const what = loaded ? `the ${fmtSize(loaded)} roll` : `labels of about ${Math.round(m / cfg.dpi * 25.4)} mm (incl. gap)`;
+  return confirm(`The printer reports ${what}, but this label is ${fmtSize(size)}.\n\n` +
+    "Print anyway? (If you just changed the roll, run Calibrate in Settings › Printer configuration first.)");
+}
+
+async function ensurePowered(btn) {
+  if (!cfg || !cfg.ha_configured || cfg.mode !== "live" || cfg.online) return true;
+  if (Date.now() - poweredOnAt < 90000) { toast("The printer is still starting – try again in a moment", "err"); return false; }
+  if (!confirm(cfg.power === "off" ? "The printer is switched off. Turn it on and print when it is ready?"
+    : "The printer is not answering. Switch its plug on and print when it is ready?")) return false;
+  return power("on", btn);
+}
+$("status").onclick = () => {
+  if (!cfg || !cfg.ha_configured) return;
+  if (cfg.online) { if (confirm("Turn the printer off?")) power("off", $("status")); }
+  else power("on", $("status"));
+};
 $("powerBtn").onclick = () => power("on", $("powerBtn"));
 $("haOn").onclick = () => power("on", $("haOn"));
 $("haOff").onclick = () => confirm("Switch the plug off? Jobs still in the printer are lost.") && power("off", $("haOff"));
+
+// ------------------------------------------------------------------ Paperless (ASN labels)
+const plResult = (msg, ok) => { $("plResult").className = "result " + (ok ? "ok" : "bad"); $("plResult").textContent = msg; };
+$("savePl").onclick = async () => {
+  if (await saveSettings({ paperless_url: $("plUrl").value.trim(), paperless_token: $("plToken").value.trim(), asn_prefix: $("plPrefix").value.trim(),
+    asn_digits: +$("plDigits").value || 5, asn_code: $("plCode").value }, "Paperless saved")) $("plToken").value = "";
+};
+$("testPl").onclick = () => busy($("testPl"), async () => {
+  try { const n = await api("/api/asn/next"); plResult(`✓ Connected – next ASN: ${n.text} (Paperless: ${n.paperless_next}, last printed here: ${n.last_printed || "–"})`, true); }
+  catch (e) { plResult(e.message, false); }
+});
+
+$("resetAsn").onclick = () => confirm("Forget the ASNs printed here (e.g. test prints)? The next number then comes from Paperless again.") &&
+  busy($("resetAsn"), async () => {
+    try { const r = await api("/api/asn/reset", { method: "POST", json: {} }); plResult(`✓ Counter reset – next ASN: ${r.text}`, true); }
+    catch (e) { plResult(e.message, false); }
+  });
 
 // ------------------------------------------------------------------ printer configuration & network
 $("applyConfig").onclick = () => {
@@ -188,6 +263,7 @@ $("configLabel").onclick = () => busy($("configLabel"), async () => { await api(
 let netLoaded = false;
 async function loadNetwork() {
   if (netLoaded || !$("networkCard").open || !cfg || cfg.mode === "dry-run") return;
+  if (!cfg.online) { $("netInfo").className = "result bad"; $("netInfo").textContent = "Turn the printer on to read its network settings."; return; }
   try {
     const n = await api("/api/printer/network");
     netLoaded = true;
@@ -196,7 +272,10 @@ async function loadNetwork() {
     $("netIp").value = n.ip; $("netMask").value = n.netmask; $("netGw").value = n.gateway;
     $("netProto").value = n.protocol === "dhcp" ? "dhcp" : "static";
     $("netStatic").hidden = $("netProto").value !== "static";
-  } catch (e) { $("netInfo").className = "result bad"; $("netInfo").textContent = "Could not read: " + e.message; }
+  } catch (e) {
+    $("netInfo").className = "result bad";
+    $("netInfo").textContent = cfg && !cfg.online ? "Turn the printer on to read its network settings." : "Could not read: " + e.message;
+  }
 }
 $("networkCard").addEventListener("toggle", loadNetwork);
 $("netProto").onchange = () => ($("netStatic").hidden = $("netProto").value !== "static");
@@ -297,7 +376,8 @@ async function uploadFile(f) {
   label.textContent = "Uploading…";
   try {
     const j = await api("/api/upload", { method: "POST", body: f });
-    upload = j; crop = null;
+    upload = { ...j, name: f.name || "" }; crop = null;
+    $("pageText").hidden = true;
     $("rotate").value = 0;
     $("pageSel").innerHTML = Array.from({ length: j.pages }, (_, i) => `<option value="${i}">${i + 1} / ${j.pages}</option>`).join("");
     await loadProfiles(j.detected || "");
@@ -312,6 +392,27 @@ async function uploadFile(f) {
   } catch (e) { toast(e.message, "err"); }
   label.textContent = "Choose a PDF or image";
 }
+/* Open a shipping label restored from the history: preset its crop so it can be saved as a profile. */
+async function openRestoredUpload(r) {
+  upload = { id: r.id, pages: r.pages, name: r.title };
+  const p = r.render || {};
+  crop = p.crop || null;
+  $("rotate").value = p.rotate || 0;
+  $("pageSel").innerHTML = Array.from({ length: r.pages }, (_, i) => `<option value="${i}">${i + 1} / ${r.pages}</option>`).join("");
+  $("pageSel").value = Math.min(p.page || 0, r.pages - 1);
+  await loadProfiles(p.profile && profiles[p.profile] ? p.profile : "");
+  if (!(p.profile && profiles[p.profile])) $("profile").value = "";
+  profileForm();
+  $("detect").className = "ok";
+  $("detect").textContent = `↺ From the history: ${r.title}`;
+  $("pageText").hidden = !r.text;
+  $("pageText").textContent = r.text ? `Text on the page (for keywords): ${r.text}` : "";
+  showTab("ship");
+  $("work").classList.add("on");
+  loadPage(); preview();
+  setTimeout(() => (p.profile ? $("work") : $("profileName")).scrollIntoView({ behavior: "smooth", block: "center" }), 80);
+}
+
 function loadPage() { $("page").onload = drawBox; $("page").src = `/api/page/${upload.id}?page=${$("pageSel").value}`; }
 $("pageSel").onchange = () => { loadPage(); preview(); };
 $("rotate").onchange = preview;
@@ -359,9 +460,9 @@ function preview() {
   previewTimer = setTimeout(() => ($("preview").src = `/api/render/${upload.id}?${renderParams()}&t=${Date.now()}`), 120);
 }
 $("preview").onerror = () => upload && toast("Preview failed – please upload the file again", "err");
-$("printShip").onclick = () => upload && busy($("printShip"), async () => {
+$("printShip").onclick = async () => upload && (await ensurePrinterReady($("printShip"), cfg.ship_size)) && busy($("printShip"), async () => {
   const d = Object.fromEntries(renderParams());
-  printed(await api("/api/print-file", { method: "POST", json: { ...d, id: upload.id, copies: +$("shipCopies").value || 1 } }));
+  printed(await api("/api/print-file", { method: "POST", json: { ...d, id: upload.id, name: upload.name, copies: +$("shipCopies").value || 1 } }));
 });
 
 // Ctrl/⌘+P on the shipping tab prints the label instead of the web page

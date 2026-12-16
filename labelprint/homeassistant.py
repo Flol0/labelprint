@@ -6,7 +6,7 @@ import urllib.request
 from .config import settings
 
 
-def call(method: str, path: str, body: dict | None = None):
+def call(method: str, path: str, body: dict | None = None, timeout: float = 10):
     cfg = settings()
     if not (cfg["ha_url"] and cfg["ha_token"]):
         raise ValueError("Home Assistant is not configured (Settings > Power)")
@@ -15,7 +15,7 @@ def call(method: str, path: str, body: dict | None = None):
         data=json.dumps(body).encode() if body is not None else None,
         headers={"Authorization": "Bearer " + cfg["ha_token"], "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=10) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read() or b"null")
     except urllib.error.HTTPError as e:
         raise ValueError({401: "Home Assistant rejected the token (401)",
@@ -40,3 +40,15 @@ def test() -> dict:
     state = call("GET", "/api/states/" + entity) if entity else {}
     return {"ok": True, "entity": entity, "state": state.get("state", ""),
             "name": state.get("attributes", {}).get("friendly_name", "")}
+
+
+def plug_state() -> str | None:
+    """'on', 'off' or 'unknown' for the configured plug; None if Home Assistant is not set up."""
+    cfg = settings()
+    if not (cfg["ha_url"] and cfg["ha_token"] and cfg["ha_entity"]):
+        return None
+    try:
+        state = (call("GET", "/api/states/" + cfg["ha_entity"], timeout=3) or {}).get("state", "")
+    except ValueError:
+        return "unknown"
+    return state if state in ("on", "off") else "unknown"

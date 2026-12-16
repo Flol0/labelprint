@@ -51,6 +51,11 @@ def _env_defaults() -> dict:
         "ha_url": os.environ.get("HA_URL", ""),
         "ha_entity": os.environ.get("HA_ENTITY", ""),
         "ha_token": os.environ.get("HA_TOKEN", ""),
+        "paperless_url": os.environ.get("PAPERLESS_URL", ""),
+        "paperless_token": os.environ.get("PAPERLESS_TOKEN", ""),
+        "asn_prefix": os.environ.get("ASN_PREFIX", "ASN"),
+        "asn_digits": int(os.environ.get("ASN_DIGITS", "5")),
+        "asn_code": os.environ.get("ASN_CODE", "qr"),
     }
 
 
@@ -81,6 +86,9 @@ def public_settings() -> dict:
     token = cfg.pop("ha_token")
     cfg["ha_token_set"] = bool(token)
     cfg["ha_configured"] = bool(cfg["ha_url"] and cfg["ha_entity"] and token)
+    ptoken = cfg.pop("paperless_token")
+    cfg["paperless_token_set"] = bool(ptoken)
+    cfg["paperless_configured"] = bool(cfg["paperless_url"] and ptoken)
     return cfg
 
 
@@ -94,15 +102,17 @@ def save_settings(changes: dict) -> dict:
     with _lock:
         cfg = settings()
         new = dict(cfg)
-        for key in ("printer_host", "ha_url", "ha_entity"):
+        for key in ("printer_host", "ha_url", "ha_entity", "paperless_url", "asn_prefix", "asn_code"):
             if key in changes:
                 new[key] = str(changes[key]).strip()
         new["ha_url"] = new["ha_url"].rstrip("/")
-        if changes.get("ha_token"):
-            new["ha_token"] = str(changes["ha_token"]).strip()
-        if changes.get("ha_token_clear"):
-            new["ha_token"] = ""
-        for key in ("printer_port", "dpi", "darkness", "speed"):
+        new["paperless_url"] = new["paperless_url"].rstrip("/")
+        for key in ("ha_token", "paperless_token"):          # an empty value keeps the stored token
+            if changes.get(key):
+                new[key] = str(changes[key]).strip()
+            if changes.get(key + "_clear"):
+                new[key] = ""
+        for key in ("printer_port", "dpi", "darkness", "speed", "asn_digits"):
             if key in changes:
                 new[key] = int(changes[key])
         if "label_sizes" in changes:
@@ -133,11 +143,19 @@ def save_settings(changes: dict) -> dict:
             raise ValueError("invalid Home Assistant URL (expected http(s)://host:8123)")
         if new["ha_entity"] and not ENTITY_RE.fullmatch(new["ha_entity"]):
             raise ValueError("invalid entity id (expected e.g. switch.label_printer)")
+        if new["paperless_url"] and not HA_URL_RE.fullmatch(new["paperless_url"]):
+            raise ValueError("invalid Paperless URL (expected http(s)://host[:port])")
+        if not re.fullmatch(r"[A-Za-z0-9\-_]{0,10}", new["asn_prefix"]):
+            raise ValueError("ASN prefix: up to 10 letters/digits")
+        if not 1 <= new["asn_digits"] <= 10:
+            raise ValueError("ASN digits must be 1-10")
+        if new["asn_code"] not in ("qr", "code128"):
+            raise ValueError("ASN code must be qr or code128")
 
         os.makedirs(DATA_DIR, exist_ok=True)
         tmp = SETTINGS_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(new, f, indent=2)
-        os.chmod(tmp, 0o600)  # holds the Home Assistant token
+        os.chmod(tmp, 0o600)  # holds the Home Assistant / Paperless tokens
         os.replace(tmp, SETTINGS_FILE)
         return new

@@ -22,11 +22,16 @@
   <nav id="tabs">
     <button data-tab="ship" class="on">Shipping label</button>
     <button data-tab="design">Designer</button>
+    <button data-tab="history">History</button>
     <button data-tab="settings">Settings</button>
   </nav>
-  <button class="alt" id="powerBtn" hidden>⏻ Turn printer on</button>
-  <span class="pill" id="status"><i></i><span>Checking…</span></span>
+  <button type="button" class="pill" id="status" disabled><i></i><span>Checking…</span></button>
 </header>
+
+<div class="card banner powerBanner" id="powerBanner">
+  <p><b>The printer is switched off.</b> <span class="sub2">Turn it on here – it is ready to print after about 20 seconds.</span></p>
+  <button id="powerBtn" class="big">⏻ Turn printer on</button>
+</div>
 
 <div class="card banner" id="setupBanner">
   <p><b>Welcome!</b> No printer is set up yet, so nothing will be printed. Connect your Zebra printer first.</p>
@@ -44,6 +49,7 @@
       <div class="card">
         <h2>1 · Select the label</h2>
         <div id="detect"></div>
+        <p class="hint" id="pageText" hidden></p>
         <div id="stage"><img id="page" alt=""><div id="box"></div></div>
         <p class="hint">Drag a rectangle around the label. Without a selection the content is cropped automatically.</p>
         <div class="row">
@@ -83,7 +89,7 @@
     <p class="hint" id="designInfo"></p>
     <p class="result bad" id="designError"></p>
     <div class="row printRow" style="align-items:end">
-      <div class="narrow"><label for="designCopies">Copies</label><input id="designCopies" type="number" inputmode="numeric" min="1" max="500" value="1"></div>
+      <div class="narrow"><label for="designCopies" id="designCopiesLabel">Copies</label><input id="designCopies" type="number" inputmode="numeric" min="1" max="500" value="1"></div>
       <div><button id="printDesign" style="margin:0">Print</button></div>
     </div>
   </div>
@@ -124,6 +130,7 @@
         <button class="alt iconBtn" id="iconBtn" type="button"><span id="iconPreview"></span><span id="iconName">Choose icon</span></button>
       </div>
       <div data-field="title"><label for="dTitle">Title</label><input id="dTitle" placeholder="e.g. Screws M4"></div>
+      <div data-field="asnStart"><label for="dAsnStart">Start at (optional)</label><input id="dAsnStart" type="number" inputmode="numeric" min="1" placeholder="empty = next free number"><p class="hint">Enter a number to print it (again), e.g. for a discarded label.</p></div>
       <div data-field="subtitle"><label for="dSubtitle">Subtitle</label><input id="dSubtitle" placeholder="e.g. Shelf B3"></div>
       <div data-field="text"><label for="dText">Text</label><textarea id="dText" rows="3" placeholder="One or more lines"></textarea></div>
       <div data-field="qr"><label for="dQr">QR code content</label><input id="dQr" placeholder="https://… or any text" autocapitalize="none" autocorrect="off"></div>
@@ -172,112 +179,138 @@
   </div>
 </div>
 
+<!-- ============================================================ history -->
+<section id="history">
+  <div class="card historyHead">
+    <div>
+      <h2>Recently printed</h2>
+      <p class="sub" style="margin:0">Reprint a label exactly as it was, open it again to change it, or turn a shipping label into a shop profile.</p>
+    </div>
+    <button class="danger" id="clearHistory" type="button">Clear history</button>
+  </div>
+  <div class="historyGrid" id="historyList"></div>
+</section>
+
 <!-- ============================================================ settings -->
 <section id="settings">
-  <div class="card" id="printerCard">
-    <h2>Printer</h2>
-    <div class="row">
-      <div><label for="host">IP address or hostname</label><input id="host" placeholder="e.g. 192.168.1.50" autocapitalize="none" autocorrect="off"></div>
-      <div class="narrow"><label for="port">Port</label><input id="port" type="number" inputmode="numeric" value="9100"></div>
-    </div>
-    <div class="btns"><button class="alt" id="testPrinter">Test connection</button><button id="savePrinter">Save</button></div>
-    <p class="result" id="testResult"></p>
-    <label for="cidr">Find printers in a network</label>
-    <div class="row">
-      <div><input id="cidr" placeholder="e.g. 192.168.1.0/24" autocapitalize="none" autocorrect="off"></div>
-      <div class="narrow"><button class="alt" id="scan" style="margin:0;height:100%">Search</button></div>
-    </div>
-    <div class="chips" id="found" style="margin-top:.6rem"></div>
-    <p class="hint">Looks for an open port 9100 (raw printing). Private networks up to /22 only.</p>
-    <label>Actions</label>
-    <div class="btns" style="margin-top:0">
-      <button class="alt" id="testLabel">Print test label</button>
-      <button class="alt" id="resume">Resume (unpause)</button>
-      <button class="alt" id="clearQueue">Clear queue</button>
-    </div>
-  </div>
-
-  <div class="card">
-    <h2>Labels &amp; print quality</h2>
-    <label>Label sizes on your rolls (width × height, mm)</label>
-    <div class="chips" id="sizes"></div>
-    <div class="row" style="margin-top:.6rem">
-      <div><input id="newSize" placeholder="e.g. 100x150" autocapitalize="none" autocorrect="off"></div>
-      <div class="narrow"><button class="alt" id="addSize" style="margin:0;height:100%">Add</button></div>
-    </div>
-    <div class="row">
-      <div><label for="shipSize">Shipping labels print on</label><select id="shipSize"></select></div>
-      <div><label for="dpi">Printer resolution</label><select id="dpi"><option value="203">203 dpi (8 dots/mm)</option><option value="300">300 dpi (12 dots/mm)</option><option value="152">152 dpi (6 dots/mm)</option><option value="600">600 dpi (24 dots/mm)</option></select></div>
-    </div>
-    <div class="row">
-      <div><label for="darkness">Darkness <span id="darknessValue"></span></label><input id="darkness" type="range" min="-30" max="30" step="1" value="0"></div>
-      <div><label for="speed">Speed</label><select id="speed"><option value="0">Printer default</option><option value="2">2 – slow, darkest</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6 – fast</option></select></div>
-    </div>
-    <p class="hint">Darkness is relative to the printer's own setting (0 = unchanged). Faint print: raise darkness and/or lower the speed.</p>
-    <button id="saveLabels">Save</button>
-  </div>
-
-  <div class="card">
-    <h2>Shop profiles</h2>
-    <p class="sub">Create profiles on the Shipping label tab. Export them to share with friends.</p>
-    <div class="chips" id="profiles"></div>
-    <div class="btns"><button class="alt" id="exportProfiles">Export</button><button class="alt" id="importProfiles">Import</button></div>
-    <input type="file" id="importFile" accept="application/json,.json">
-  </div>
-
-  <div class="card">
-    <h2>Power (Home Assistant)</h2>
-    <p class="sub">Optional: switch the smart plug your printer is connected to. Adds a "Turn printer on" button to the top bar.</p>
-    <label for="haUrl">Home Assistant URL</label><input id="haUrl" placeholder="http://homeassistant.local:8123" autocapitalize="none" autocorrect="off">
-    <label for="haToken">Long-lived access token</label><input id="haToken" type="password" autocomplete="off" placeholder="paste token">
-    <label for="haEntity">Entity ID of the plug</label><input id="haEntity" placeholder="switch.label_printer" autocapitalize="none" autocorrect="off">
-    <div class="btns"><button id="saveHa">Save</button><button class="alt" id="testHa">Test</button></div>
-    <div class="btns"><button class="alt" id="haOn">Turn on</button><button class="alt" id="haOff">Turn off</button></div>
-    <p class="result" id="haResult"></p>
-    <p class="hint">Create the token in Home Assistant under Profile → Security → Long-lived access tokens. It is stored on the server only.</p>
-  </div>
-
-  <div class="card">
-    <h2>Install as app</h2>
-    <p class="sub">labelprint can live on your home screen like an app.</p>
-    <ul class="steps">
-      <li><b>iPhone / iPad (Safari):</b> Share button <span aria-hidden="true">⬆︎</span> → <i>Add to Home Screen</i>.</li>
-      <li><b>Android (Chrome):</b> menu ⋮ → <i>Install app</i> / <i>Add to Home screen</i>.</li>
-      <li><b>PC (Chrome / Edge):</b> install icon in the address bar.</li>
-    </ul>
-    <button class="alt" id="installBtn" hidden>Install now</button>
-    <p class="hint">Installing from Chrome/Edge needs HTTPS (or localhost).</p>
-  </div>
-
-  <details class="card">
-    <summary><h2>Printer configuration</h2></summary>
-    <p class="sub" style="margin-top:.6rem">Changes the printer itself (saved in the printer). Leave a field on "unchanged" to keep it.</p>
-    <div class="row">
-      <div><label for="cfgMedia">Media</label><select id="cfgMedia"><option value="">unchanged</option><option value="gap">Labels with gap</option><option value="mark">Labels with black mark</option><option value="continuous">Continuous</option></select></div>
-      <div><label for="cfgMethod">Print method</label><select id="cfgMethod"><option value="">unchanged</option><option value="direct">Direct thermal (no ribbon)</option><option value="transfer">Thermal transfer (ribbon)</option></select></div>
-      <div><label for="cfgMode">Output</label><select id="cfgMode"><option value="">unchanged</option><option value="tear">Tear off</option><option value="peel">Peel off</option></select></div>
-    </div>
-    <button id="applyConfig">Apply &amp; save on printer</button>
-    <div class="btns"><button class="alt" id="calibrate">Calibrate</button><button class="alt" id="configLabel">Print configuration label</button></div>
-    <p class="hint">Calibration measures label length and gap and feeds a few labels. Do it after loading a different roll.</p>
-  </details>
-
-  <details class="card" id="networkCard">
-    <summary><h2>Printer network</h2></summary>
-    <p class="result" id="netInfo"></p>
-    <div class="row">
-      <div><label for="netProto">Addressing</label><select id="netProto"><option value="static">Static IP</option><option value="dhcp">DHCP</option></select></div>
-    </div>
-    <div id="netStatic">
+  <div class="setcol">
+    <div class="card" id="printerCard">
+      <h2>Printer</h2>
       <div class="row">
-        <div><label for="netIp">IP address</label><input id="netIp" autocapitalize="none" autocorrect="off"></div>
-        <div><label for="netMask">Subnet mask</label><input id="netMask" autocapitalize="none" autocorrect="off"></div>
+        <div><label for="host">IP address or hostname</label><input id="host" placeholder="e.g. 192.168.1.50" autocapitalize="none" autocorrect="off"></div>
+        <div class="narrow"><label for="port">Port</label><input id="port" type="number" inputmode="numeric" value="9100"></div>
       </div>
-      <label for="netGw">Gateway</label><input id="netGw" autocapitalize="none" autocorrect="off">
+      <div class="btns"><button class="alt" id="testPrinter">Test connection</button><button id="savePrinter">Save</button></div>
+      <p class="result" id="testResult"></p>
+      <label for="cidr">Find printers in a network</label>
+      <div class="row">
+        <div><input id="cidr" placeholder="e.g. 192.168.1.0/24" autocapitalize="none" autocorrect="off"></div>
+        <div class="narrow"><button class="alt" id="scan" style="margin:0;height:100%">Search</button></div>
+      </div>
+      <div class="chips" id="found" style="margin-top:.6rem"></div>
+      <p class="hint">Looks for an open port 9100 (raw printing). Private networks up to /22 only.</p>
+      <label>Actions</label>
+      <div class="btns three" style="margin-top:0">
+        <button class="alt" id="testLabel" title="Print a test label">Test label</button>
+        <button class="alt" id="resume" title="Resume a paused printer">Resume</button>
+        <button class="alt" id="clearQueue" title="Drop all jobs waiting in the printer">Clear queue</button>
+      </div>
     </div>
-    <button class="alt" id="applyNet">Change printer network</button>
-    <p class="hint">The printer restarts and is unreachable for about 30 seconds. With a static IP the new address is taken over here automatically; with DHCP you have to find the printer again.</p>
-  </details>
+    <details class="card">
+      <summary><h2>Printer configuration</h2></summary>
+      <p class="sub" style="margin-top:.6rem">Changes the printer itself (saved in the printer). Leave a field on "unchanged" to keep it.</p>
+      <div class="row">
+        <div><label for="cfgMedia">Media</label><select id="cfgMedia"><option value="">unchanged</option><option value="gap">Labels with gap</option><option value="mark">Labels with black mark</option><option value="continuous">Continuous</option></select></div>
+        <div><label for="cfgMethod">Print method</label><select id="cfgMethod"><option value="">unchanged</option><option value="direct">Direct thermal (no ribbon)</option><option value="transfer">Thermal transfer (ribbon)</option></select></div>
+        <div><label for="cfgMode">Output</label><select id="cfgMode"><option value="">unchanged</option><option value="tear">Tear off</option><option value="peel">Peel off</option></select></div>
+      </div>
+      <button id="applyConfig">Apply &amp; save on printer</button>
+      <div class="btns"><button class="alt" id="calibrate">Calibrate</button><button class="alt" id="configLabel">Print config label</button></div>
+      <p class="hint">Calibration measures label length and gap and feeds a few labels. Do it after loading a different roll.</p>
+    </details>
+    <details class="card" id="networkCard">
+      <summary><h2>Printer network</h2></summary>
+      <p class="result" id="netInfo"></p>
+      <div class="row">
+        <div><label for="netProto">Addressing</label><select id="netProto"><option value="static">Static IP</option><option value="dhcp">DHCP</option></select></div>
+      </div>
+      <div id="netStatic">
+        <div class="row">
+          <div><label for="netIp">IP address</label><input id="netIp" autocapitalize="none" autocorrect="off"></div>
+          <div><label for="netMask">Subnet mask</label><input id="netMask" autocapitalize="none" autocorrect="off"></div>
+        </div>
+        <label for="netGw">Gateway</label><input id="netGw" autocapitalize="none" autocorrect="off">
+      </div>
+      <button class="alt" id="applyNet">Change printer network</button>
+      <p class="hint">The printer restarts and is unreachable for about 30 seconds. With a static IP the new address is taken over here automatically; with DHCP you have to find the printer again.</p>
+    </details>
+  </div>
+  <div class="setcol">
+    <div class="card">
+      <h2>Labels &amp; print quality</h2>
+      <label>Label sizes on your rolls (width × height, mm)</label>
+      <div class="chips" id="sizes"></div>
+      <div class="row" style="margin-top:.6rem">
+        <div><input id="newSize" placeholder="e.g. 100x150" autocapitalize="none" autocorrect="off"></div>
+        <div class="narrow"><button class="alt" id="addSize" style="margin:0;height:100%">Add</button></div>
+      </div>
+      <div class="row">
+        <div><label for="shipSize">Shipping labels print on</label><select id="shipSize"></select></div>
+        <div><label for="dpi">Printer resolution</label><select id="dpi"><option value="203">203 dpi (8 dots/mm)</option><option value="300">300 dpi (12 dots/mm)</option><option value="152">152 dpi (6 dots/mm)</option><option value="600">600 dpi (24 dots/mm)</option></select></div>
+      </div>
+      <div class="row">
+        <div><label for="darkness">Darkness <span id="darknessValue"></span></label><input id="darkness" type="range" min="-30" max="30" step="1" value="0"></div>
+        <div><label for="speed">Speed</label><select id="speed"><option value="0">Printer default</option><option value="2">2 – slow, darkest</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6 – fast</option></select></div>
+      </div>
+      <p class="hint">Darkness is relative to the printer's own setting (0 = unchanged). Faint print: raise darkness and/or lower the speed.</p>
+      <button id="saveLabels">Save</button>
+    </div>
+    <div class="card">
+      <h2>Shop profiles</h2>
+      <p class="sub">Create profiles on the Shipping label tab. Export them to share with friends.</p>
+      <div class="chips" id="profiles"></div>
+      <div class="btns"><button class="alt" id="exportProfiles">Export</button><button class="alt" id="importProfiles">Import</button></div>
+      <input type="file" id="importFile" accept="application/json,.json">
+    </div>
+  </div>
+  <div class="setcol">
+    <div class="card">
+      <h2>Power (Home Assistant)</h2>
+      <p class="sub">Optional: switch the smart plug your printer hangs on. When it is off, a "Turn printer on" banner appears; tap the status at the top right to switch it off.</p>
+      <label for="haUrl">Home Assistant URL</label><input id="haUrl" placeholder="http://homeassistant.local:8123" autocapitalize="none" autocorrect="off">
+      <label for="haToken">Long-lived access token</label><input id="haToken" type="password" autocomplete="off" placeholder="paste token">
+      <label for="haEntity">Entity ID of the plug</label><input id="haEntity" placeholder="switch.label_printer" autocapitalize="none" autocorrect="off">
+      <div class="btns"><button id="saveHa">Save</button><button class="alt" id="testHa">Test</button></div>
+      <div class="btns"><button class="alt" id="haOn">Turn on</button><button class="alt" id="haOff">Turn off</button></div>
+      <p class="result" id="haResult"></p>
+      <p class="hint">Create the token in Home Assistant under Profile → Security → Long-lived access tokens. It is stored on the server only.</p>
+    </div>
+    <div class="card">
+      <h2>Paperless-ngx (ASN labels)</h2>
+      <p class="sub">Optional: the designer gets an "ASN" layout that prints the next free archive serial number from Paperless – one label right before you scan a document.</p>
+      <label for="plUrl">Paperless URL</label><input id="plUrl" placeholder="https://paperless.example.com" autocapitalize="none" autocorrect="off">
+      <label for="plToken">API token</label><input id="plToken" type="password" autocomplete="off" placeholder="paste token">
+      <div class="row">
+        <div><label for="plPrefix">Prefix</label><input id="plPrefix" placeholder="ASN" autocapitalize="characters" autocorrect="off"></div>
+        <div class="narrow"><label for="plDigits">Digits</label><input id="plDigits" type="number" inputmode="numeric" min="1" max="10" value="5"></div>
+        <div><label for="plCode">Code</label><select id="plCode"><option value="qr">QR code</option><option value="code128">Barcode (Code 128)</option></select></div>
+      </div>
+      <div class="btns"><button id="savePl">Save</button><button class="alt" id="testPl">Test</button><button class="alt" id="resetAsn" title="Forget the numbers printed here (e.g. test prints)">Reset counter</button></div>
+      <p class="result" id="plResult"></p>
+      <p class="hint">Token: Paperless → profile menu → My Profile → API Auth Token. In Paperless, enable ASN barcode detection (<code>PAPERLESS_CONSUMER_ENABLE_ASN_BARCODE=true</code>).</p>
+    </div>
+    <div class="card">
+      <h2>Install as app</h2>
+      <p class="sub">labelprint can live on your home screen like an app.</p>
+      <ul class="steps">
+        <li><b>iPhone / iPad (Safari):</b> Share button <span aria-hidden="true">⬆︎</span> → <i>Add to Home Screen</i>.</li>
+        <li><b>Android (Chrome):</b> menu ⋮ → <i>Install app</i> / <i>Add to Home screen</i>.</li>
+        <li><b>PC (Chrome / Edge):</b> install icon in the address bar.</li>
+      </ul>
+      <button class="alt" id="installBtn" hidden>Install now</button>
+      <p class="hint">Installing from Chrome/Edge needs HTTPS (or localhost).</p>
+    </div>
+  </div>
 </section>
 
 <footer id="footer">labelprint</footer>
@@ -287,5 +320,6 @@
 <script src="vendor/jsbarcode.code128.min.js"></script>
 <script src="app.js"></script>
 <script src="designer.js"></script>
+<script src="history.js"></script>
 </body>
 </html>

@@ -1,0 +1,39 @@
+# Changelog
+
+## 1.1.0 – 2026-12-16
+
+### New
+- **Print history** (new *History* tab): the last 50 printed shipping and designer labels with a preview.
+  *Reprint* sends exactly the same label again, *Edit / save as profile* reopens a printed shipping label with the crop
+  that was used (plus the page text for keywords) so it can be saved as a shop profile afterwards, *Open in designer*
+  restores designer labels.
+- **Paperless-ngx ASN labels**: designer layout *ASN (Paperless)* with the next free archive serial number as QR code
+  or Code 128 plus the number. Several labels at once get consecutive numbers; a local counter prevents duplicates
+  before Paperless has consumed the documents. *Start at* prints a chosen (also an already used) number again,
+  *Reset counter* forgets test prints.
+- **Right roll check**: before printing, the label length the printer measured is compared with the label size;
+  printing on the wrong roll asks first.
+- **Smart plug status** (Home Assistant): "Printer off" status and a prominent *Turn printer on* banner; printing while
+  the printer is off offers to switch it on and prints once it is ready; tap the status to switch it off.
+- **Designer**: adjustable title and text size (Auto or fixed points), Wi-Fi QR layout, free layout (move and resize
+  elements, add text, icons, QR, Wi-Fi QR, barcodes and frames, undo, mm positioning), "My designs" on top with
+  *New* and *Update*.
+- **Keyboard on PC**: Ctrl/⌘+P prints the current label after a confirmation; arrows, Delete, Ctrl/⌘+Z and Esc in the
+  free layout.
+
+### Improved
+- Settings in three fixed groups (printer / labels / extras); cards no longer jump when a section is opened.
+- Phones: swipeable layout and design rows, print bar at the bottom on the shipping and designer tabs, toasts no
+  longer cover the print button.
+- Auto-fitted text no longer splits a word when a slightly smaller size fits without splitting.
+- Friendlier messages when the printer is off (e.g. printer network settings).
+
+### Fixed
+- Hidden buttons (Undo / Back to template) showed up in template mode.
+
+## 1.0.0 – 2026-12-15
+
+First public release: shipping labels from PDFs, photos and screenshots with shop profiles (keyword detection,
+export/import), label designer with templates, icons, QR and barcodes, printer setup (network scan, status,
+calibration, media and network settings), Home Assistant power switch, installable web app, REST API,
+Docker image for amd64 and arm64.

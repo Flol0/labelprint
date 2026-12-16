@@ -47,7 +47,7 @@ def test_static_files_and_traversal(base):
 def test_dry_run_without_printer(base):
     code, _, body = req(base, "/api/status")
     s = json.loads(body)
-    assert code == 200 and s["mode"] == "dry-run" and "ha_token" not in s and s["version"]
+    assert code == 200 and s["mode"] == "dry-run" and "ha_token" not in s and s["version"] and s["power"] is None
     code, _, body = req(base, "/api/print", "POST", {"title": "x"})
     assert code == 200 and json.loads(body)["result"] == "dry-run"
     assert req(base, "/api/printer/calibrate", "POST", {})[0] == 409  # needs a printer
@@ -136,6 +136,7 @@ def test_home_assistant_power(base):
     ha = http.server.HTTPServer(("127.0.0.1", 0), HA)
     threading.Thread(target=ha.serve_forever, daemon=True).start()
     config.save_settings({"ha_url": f"http://127.0.0.1:{ha.server_port}", "ha_entity": "switch.printer", "ha_token": "TOKEN"})
+    assert json.loads(req(base, "/api/status")[2])["power"] == "off"   # plug state from Home Assistant
     code, _, body = req(base, "/api/ha/test", "POST", {})
     assert code == 200 and json.loads(body)["name"] == "Printer plug"
     code, _, _ = req(base, "/api/power", "POST", {"action": "on"})
@@ -189,3 +190,120 @@ def test_designs_crud_export_import(base):
     assert json.loads(req(base, "/api/designs/import", "POST", exported)[2]) == {"imported": 1}
     assert req(base, "/api/designs/bad", "PUT", {"no": "template"})[0] == 400
     assert req(base, "/api/designs/x", "PUT", {"template": "t", "pad": "x" * 33000})[0] == 400
+
+
+def _wait_jobs(zebra, n):
+    import time
+    for _ in range(100):
+        if len(zebra.received) >= n:
+            return
+        time.sleep(0.05)
+
+
+def test_history_ship_reprint_restore(base, zebra, monkeypatch):
+    import base64
+    import os
+    import shutil
+
+    from labelprint import history, shipping
+    history.clear()
+    config.save_settings({"printer_host": "127.0.0.1", "printer_port": zebra.port, "label_sizes": ["100x150", "50.8x25.4"]})
+    up = json.loads(req(base, "/api/upload", "POST", data=make_pdf())[2])
+    # no crop and no profile: the automatic crop must be stored as numbers, not as "auto"
+    assert json.loads(req(base, "/api/print-file", "POST", {"id": up["id"], "name": "dhl.pdf"})[2])["result"] == "sent"
+    entries = json.loads(req(base, "/api/history")[2])
+    assert len(entries) == 1 and entries[0]["kind"] == "ship" and entries[0]["title"] == "dhl.pdf" and entries[0]["can_restore"]
+    eid = entries[0]["id"]
+    code, ct, thumb = req(base, f"/api/history/{eid}/thumb")
+    assert code == 200 and ct == "image/png" and thumb[:4] == b"\x89PNG"
+
+    # reprint sends exactly the same graphic
+    assert json.loads(req(base, f"/api/history/{eid}/reprint", "POST", {"copies": 2})[2])["result"] == "sent"
+    _wait_jobs(zebra, 2)
+    first, again = zebra.received[-2:]
+    assert first.split("^GFA,")[1].split("^FS")[0] == again.split("^GFA,")[1].split("^FS")[0] and "^PQ2" in again
+
+    # restore still works after the upload directory was wiped (e.g. a redeploy)
+    shutil.rmtree(shipping.UPLOAD_DIR)
+    r = json.loads(req(base, f"/api/history/{eid}/restore", "POST", {})[2])
+    assert r["kind"] == "ship" and r["pages"] == 1 and len(r["render"]["crop"]) == 4 and "DHL" in r["text"]
+    assert req(base, f"/api/render/{r['id']}?crop=" + ",".join(map(str, r["render"]["crop"])))[0] == 200
+
+    # designer print via JSON keeps the design
+    from PIL import Image
+    import io
+    buf = io.BytesIO()
+    Image.new("L", (406, 203), 255).save(buf, "PNG")
+    body = {"png": base64.b64encode(buf.getvalue()).decode(), "size": "50.8x25.4", "copies": 1,
+            "title": "Flour jar", "design": {"template": "icon-title", "title": "Flour"}}
+    assert json.loads(req(base, "/api/print-image", "POST", body)[2])["result"] == "sent"
+    d = json.loads(req(base, "/api/history")[2])[0]
+    assert d["kind"] == "design" and d["title"] == "Flour jar" and d["size"] == "50.8x25.4"
+    assert json.loads(req(base, f"/api/history/{d['id']}/restore", "POST", {})[2])["design"]["title"] == "Flour"
+
+    # cap and cleanup of unreferenced source files
+    monkeypatch.setattr(history, "MAX_ENTRIES", 1)
+    req(base, "/api/print-file", "POST", {"id": r["id"], "crop": "0,0,0.5,0.3"})
+    assert len(json.loads(req(base, "/api/history")[2])) == 1
+    assert len(os.listdir(os.path.join(config.DATA_DIR, "history", "files"))) == 1
+    assert req(base, f"/api/history/{eid}/thumb")[0] == 400   # pruned entry is gone
+    assert json.loads(req(base, "/api/history", "DELETE")[2])["deleted"] == 1
+    assert json.loads(req(base, "/api/history")[2]) == []
+    assert req(base, "/api/history/../../etc/thumb")[0] in (400, 404)
+
+
+def test_paperless_asn_counter_and_media_length(base, zebra):
+    import base64
+    import io
+
+    from PIL import Image
+    seen = []
+
+    class PL(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append((self.path, self.headers.get("Authorization")))
+            out = b"42" if self.path == "/api/documents/next_asn/" else b"{}"
+            self.send_response(200 if self.headers.get("Authorization") == "Token PTOKEN" else 401)
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, *a):
+            pass
+
+    pl = http.server.HTTPServer(("127.0.0.1", 0), PL)
+    threading.Thread(target=pl.serve_forever, daemon=True).start()
+    config.save_settings({"printer_host": "127.0.0.1", "printer_port": zebra.port, "label_sizes": ["100x150", "50.8x25.4"],
+                          "paperless_url": f"http://127.0.0.1:{pl.server_port}", "paperless_token": "PTOKEN"})
+    s = json.loads(req(base, "/api/status")[2])
+    assert s["paperless_configured"] and "PTOKEN" not in json.dumps(s)
+    assert s["media_length_dots"] == 1218                       # from the fake printer's ~HS answer
+
+    n = json.loads(req(base, "/api/asn/next")[2])
+    assert n == {"number": 42, "text": "ASN00042", "paperless_next": 42, "last_printed": 0, "code": "qr"}
+    assert seen[-1] == ("/api/documents/next_asn/", "Token PTOKEN")
+
+    buf = io.BytesIO()
+    Image.new("L", (406, 203), 255).save(buf, "PNG")
+    png = base64.b64encode(buf.getvalue()).decode()
+    for _ in range(2):                                           # two labels before Paperless saw the documents
+        nxt = json.loads(req(base, "/api/asn/next")[2])["number"]
+        assert json.loads(req(base, "/api/print-image", "POST", {"png": png, "size": "50.8x25.4", "asn": nxt,
+                                                                   "title": f"ASN{nxt:05d}"})[2])["result"] == "sent"
+    after = json.loads(req(base, "/api/asn/next")[2])
+    assert after["number"] == 44 and after["last_printed"] == 43   # no duplicates although Paperless still says 42
+
+    # an already used number can be printed again without moving the counter back
+    assert json.loads(req(base, "/api/print-image", "POST", {"png": png, "size": "50.8x25.4", "asn": 42})[2])["result"] == "sent"
+    assert json.loads(req(base, "/api/asn/next")[2])["number"] == 44
+    # forgetting test prints: the next number comes from Paperless again
+    r = json.loads(req(base, "/api/asn/reset", "POST", {})[2])
+    assert r["forgotten"] == 43 and r["number"] == 42 and r["last_printed"] == 0
+    config.save_settings({"asn_prefix": "", "asn_digits": 7, "asn_code": "code128"})
+    assert json.loads(req(base, "/api/asn/next")[2])["text"] == "0000042"
+    for bad in ({"asn_code": "pdf417"}, {"asn_digits": 0}, {"asn_prefix": "a b"}, {"paperless_url": "ftp://x"}):
+        assert req(base, "/api/settings", "PUT", bad)[0] == 400
+    config.save_settings({"paperless_token": "WRONG"})
+    code, _, body = req(base, "/api/asn/next")
+    assert code == 400 and b"401" in body
+    pl.shutdown()

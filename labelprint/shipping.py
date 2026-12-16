@@ -117,6 +117,14 @@ def store_upload(data: bytes) -> str:
     return uid
 
 
+def read_upload(uid: str) -> bytes:
+    try:
+        with open(_path(uid), "rb") as f:
+            return f.read()
+    except FileNotFoundError:
+        raise ValueError("upload not found (it may have expired) - please upload the file again")
+
+
 def load_upload(uid: str) -> "Source":
     try:
         with open(_path(uid), "rb") as f:
@@ -223,6 +231,11 @@ def auto_crop(src: Source, page=0, pad=0.01) -> list:
 # ----------------------------------------------------------------------------------------- rendering
 def render(src: Source, w: int, h: int, page=0, crop=None, rotate=0, profile: str | None = None) -> Image.Image:
     """1-bit image of exactly w x h dots (white padded, content centred)."""
+    return render_with_params(src, w, h, page, crop, rotate, profile)[0]
+
+
+def render_with_params(src: Source, w: int, h: int, page=0, crop=None, rotate=0, profile: str | None = None):
+    """Like render(), plus the parameters actually used (resolved profile, automatic crop and rotation)."""
     page = src.page(page)
     if profile:
         p = load_profiles().get(profile)
@@ -240,7 +253,7 @@ def render(src: Source, w: int, h: int, page=0, crop=None, rotate=0, profile: st
     im = im.point(lambda v: 255 if v > THRESHOLD else 0).convert("1", dither=Image.NONE)
     canvas = Image.new("1", (w, h), 1)
     canvas.paste(im, ((w - im.width) // 2, (h - im.height) // 2))
-    return canvas
+    return canvas, {"page": page, "crop": [round(v, 4) for v in crop], "rotate": rotate, "profile": profile}
 
 
 def png(img: Image.Image) -> bytes:
