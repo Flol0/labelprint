@@ -84,6 +84,8 @@ button { font: inherit; font-weight: 600; padding: .7rem 1rem; border-radius: 10
   background: var(--acc); color: #fff; margin-top: .8rem; width: 100%; }
 button:hover { filter: brightness(1.08); } button:active { background: var(--acc2); } button:disabled { opacity: .45; cursor: default; }
 button.alt { background: var(--line); color: var(--txt); }
+a.btn { display: block; margin-top: .8rem; font-weight: 600; padding: .7rem 1rem; border-radius: 10px; text-decoration: none; text-align: center; }
+a.btn.alt { background: var(--line); color: var(--txt); } a.btn:hover { filter: brightness(1.08); }
 button.danger { background: transparent; color: var(--bad); border: 1px solid var(--line); }
 .row { display: flex; gap: .7rem; } .row > * { flex: 1; min-width: 0; } .row > .narrow { flex: 0 0 6.5rem; }
 .btns { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .6rem; margin-top: .8rem; }

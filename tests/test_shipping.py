@@ -41,3 +41,63 @@ def test_rejects_bad_uploads():
         shipping.load_upload("../../etc/passwd")
     with pytest.raises(ValueError):
         shipping.load_upload("0123456789abcdef")  # unknown id
+
+
+def test_truncated_image_is_tolerated():
+    import io
+
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (600, 900), "white").save(buf, "JPEG")
+    data = buf.getvalue()[:-1]                       # the last byte got lost on the way
+    src = shipping.load_upload(shipping.store_upload(data))
+    assert shipping.render(src, 799, 1199).size == (799, 1199)
+
+
+def test_pdf_without_text_uses_ocr(monkeypatch):
+    """A photo saved as PDF has no text layer; detection then reads the page image."""
+    import fitz
+    import io
+
+    from PIL import Image
+    img = Image.new("RGB", (400, 300), "white")
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    doc = fitz.open()
+    page = doc.new_page(width=400, height=300)
+    page.insert_image(page.rect, stream=buf.getvalue())
+    seen = []
+    monkeypatch.setattr(shipping, "ocr", lambda im: seen.append(im.size) or "DHL Paket")
+    shipping.save_profile("DHL", {"crop": [0, 0, 1, 1], "keywords": ["dhl paket"]})
+    src = shipping.load_upload(shipping.store_upload(doc.tobytes()))
+    assert shipping.detect_profile(src) == "DHL" and seen
+
+
+def test_heic_photo():
+    """iPhone photos arrive as HEIC when a shortcut passes the original file."""
+    import io
+
+    import pillow_heif
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (640, 480), "white").save(buf, "HEIF")
+    data = buf.getvalue()
+    assert data[4:12] in (b"ftypheic", b"ftypmif1", b"ftypheix")
+    src = shipping.load_upload(shipping.store_upload(data))
+    assert shipping.render(src, 799, 1199).size == (799, 1199)
+    assert pillow_heif  # imported for the HEIF encoder
+
+
+def test_safari_web_archive_with_pdf():
+    """iOS Safari can share a PDF view as a web archive; the original PDF is inside."""
+    import plistlib
+    from conftest import make_pdf
+    pdf = make_pdf("DHL Paket web archive")
+    archive = plistlib.dumps({"WebMainResource": {"WebResourceData": pdf, "WebResourceMIMEType": "application/pdf",
+                                                  "WebResourceURL": "https://mail.example.com/a.pdf"}},
+                             fmt=plistlib.FMT_BINARY)
+    src = shipping.load_upload(shipping.store_upload(archive))
+    assert src.is_pdf and "web archive" in src.text(0)
+    empty = plistlib.dumps({"WebMainResource": {"WebResourceData": b"<html></html>"}}, fmt=plistlib.FMT_BINARY)
+    with pytest.raises(ValueError):
+        shipping.store_upload(empty)

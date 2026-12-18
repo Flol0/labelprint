@@ -90,6 +90,70 @@ on the page is shown to help choosing keywords. *Open in designer* restores a de
 The history keeps a copy of each printed shipping label, i.e. **names and addresses**, in the data volume
 (`history/`). It is limited to 50 entries / 200 MB (`HISTORY_SIZE`, `0` disables it); *Clear history* deletes everything.
 
+## Share from the iPhone (shortcut)
+
+iOS does not offer web apps in the share sheet, but a shortcut can: it uploads the shared PDF to labelprint and opens
+`https://<your-labelprint>/#upload=<id>`, which shows the file in the shipping tab with the preview – nothing is printed
+until you tap *Print*.
+
+**Ready-made shortcut:** [Open in labelprint](https://www.icloud.com/shortcuts/ae91df224036451f8e0747d98ca8442a) (also linked under *Settings › Share shortcut*). On import it
+asks for three things:
+
+1. **Server** – the address of your labelprint, e.g. `https://label.example.com` (no trailing slash).
+2. **User** – your login user name. With labelprint's own `API_TOKEN` any name works.
+3. **Token** – a password that only this shortcut uses:
+   - **behind authentik:** create an *app password* – authentik › your user (top right) › *Settings* ›
+     *Tokens and App passwords* › *Create App password* (intent *App password*), pick an expiry, copy the key.
+     The authentik application needs the `password` grant (proxy providers allow it by default).
+     Delete the app password there to revoke the shortcut's access at any time.
+   - **without a login proxy:** the value of `API_TOKEN` from your `.env` (leave it empty if you don't use one).
+
+**iPhone settings for the Safari step** (only needed for PDFs shown in Safari, e.g. webmail):
+
+- *Settings › Apps › Shortcuts › Advanced › **Allow Running Scripts*** – on (older iOS: *Settings › Shortcuts › Advanced*).
+- *Settings › Apps › Safari › Advanced › **JavaScript*** – on (the default).
+- On the first run on a site, iOS asks whether the shortcut may run JavaScript there – choose **Always Allow**.
+
+The Mac needs none of this: Safari on the Mac shares the real PDF.
+
+The values are stored only in the shortcut on your device. To change them later, edit the three *Text* actions at the
+top of the shortcut. Do not share your own copy – it contains your password; share the link above instead.
+
+To build it yourself in the Shortcuts app (*Details › Show in Share Sheet*, receive **Images, PDFs and Safari web pages**):
+
+```
+Text  https://label.example.com              → Set Variable  Server
+Text  your-user                              → Set Variable  User     (authentik user; with API_TOKEN any name)
+Text  your-app-password-or-API_TOKEN         → Set Variable  Token
+Text  [User]:[Token]  → Base64 Encode (line breaks: none)              (rename the result to "Auth")
+Set Variable  File  to  Shortcut Input                                 (type: File)
+Get Type of Shortcut Input
+If  Type  contains  Safari                                             (a page/PDF shown in Safari)
+    Run JavaScript on Web Page (Shortcut Input):
+        fetch(document.URL, { credentials: "include" })
+          .then(r => r.blob())
+          .then(b => { const f = new FileReader();
+                       f.onload = () => completion(f.result.split(",")[1]);
+                       f.readAsDataURL(b); })
+          .catch(e => completion("ERROR " + e));
+    Base64 Decode  JavaScript Result
+    Set Variable  File  to  (decoded result)                           (add it directly below the decode step)
+End If
+Get Contents of URL  [Server]/api/upload?format=id
+      Method POST · Header  Authorization = Basic [Auth] · Request Body: File = File
+Open URLs  [Server]/#upload=[Contents of URL]                          (variable type: Text)
+```
+
+Files, Mail attachments, photos (HEIC) and screenshots are sent as they are. For a PDF shown in Safari on the iPhone
+(webmail, a document viewer), iOS itself only shares an empty re-rendered PDF; the JavaScript step therefore downloads
+the original again inside Safari, with your existing login there. *Run JavaScript on Web Page* is an iPhone action –
+edit that part on the iPhone (the Mac's Safari shares the real PDF anyway). Without the JavaScript step, use
+*Share › Print › share* in Safari, which also passes the real pages.
+
+The `Authorization` header works with a login proxy that accepts Basic auth (e.g. authentik with an app password) and
+with labelprint's own `API_TOKEN` (any user name, the token as password). Without either, it is simply ignored.
+Before sharing the shortcut via iCloud, clear your own user and token – the import questions ask for them.
+
 ## Install as an app
 
 - **iPhone / iPad:** open the page in Safari → Share → *Add to Home Screen*.

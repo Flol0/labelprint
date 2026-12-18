@@ -98,6 +98,11 @@ def test_api_token(base, monkeypatch):
     assert req(base, "/api/status", headers={"Authorization": "Bearer wrong"})[0] == 401
     assert req(base, "/api/status", headers={"Authorization": "Bearer s3cret"})[0] == 200
     assert req(base, "/api/status", headers={"Cookie": "labelprint_token=s3cret"})[0] == 200
+    import base64
+    basic = lambda s: {"Authorization": "Basic " + base64.b64encode(s.encode()).decode()}
+    assert req(base, "/api/status", headers=basic("anyone:s3cret"))[0] == 200
+    assert req(base, "/api/status", headers=basic("anyone:wrong"))[0] == 401
+    assert req(base, "/api/status", headers={"Authorization": "Basic !!!"})[0] == 401
     assert req(base, "/")[0] == 200 and req(base, "/healthz")[0] == 200  # UI and health stay public
 
 
@@ -319,3 +324,16 @@ def test_asn_without_paperless(base):
     assert json.loads(req(base, "/api/asn/next")[2])["number"] == 1044
     assert req(base, "/api/asn/next", "POST", {"number": 0})[0] == 400
     assert json.loads(req(base, "/api/asn/reset", "POST", {})[2])["number"] == 1
+
+
+def test_open_upload_by_id(base):
+    up = json.loads(req(base, "/api/upload", "POST", data=make_pdf())[2])
+    info = json.loads(req(base, f"/api/upload/{up['id']}")[2])
+    assert info == {"id": up["id"], "pages": 1, "detected": None}
+    assert req(base, "/api/upload/0123456789abcdef")[0] == 400
+    assert req(base, "/api/upload/")[0] == 404                   # empty id: not found, not a crash
+    code, ct, body = req(base, "/api/upload?format=id", "POST", data=make_pdf())
+    assert code == 200 and ct.startswith("text/plain") and len(body) == 16
+    code, _, body = req(base, "/api/upload?format=id", "POST", data=b"not a file")
+    assert code == 200 and body.startswith(b"error:unsupported%20file") and b" " not in body
+    assert req(base, "/api/upload/../../etc")[0] in (400, 404)

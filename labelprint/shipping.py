@@ -9,7 +9,17 @@ import tempfile
 import threading
 
 import fitz  # PyMuPDF
-from PIL import Image, ImageOps
+from PIL import Image, ImageFile, ImageOps
+
+try:                                                             # iPhone photos are HEIC/HEIF
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+except ImportError:                                              # optional for development installs
+    pass
+
+# Files handed over from phones (e.g. via a link) sometimes lose the last byte or two - usually only the JPEG/PNG end
+# marker. Read what is there instead of failing.
+ImageFile.LOAD_TRUNCATED_IMAGES = True
 
 from . import config
 
@@ -101,11 +111,32 @@ def _is_image(data: bytes) -> bool:
         return False
 
 
+def unwrap_webarchive(data: bytes) -> bytes:
+    """Safari web archives (iOS share sheet: Options › Web Archive) contain the loaded file - e.g. the original PDF
+    of a PDF shown in Safari. Return that file; anything else is returned unchanged."""
+    if not data.startswith(b"bplist00"):
+        return data
+    import plistlib
+    try:
+        archive = plistlib.loads(data)
+    except Exception:
+        return data
+    if not isinstance(archive, dict):
+        return data
+    resources = [archive.get("WebMainResource") or {}] + list(archive.get("WebSubresources") or [])
+    for res in resources:
+        body = res.get("WebResourceData") if isinstance(res, dict) else None
+        if isinstance(body, bytes) and (body.startswith(b"%PDF") or _is_image(body)):
+            return body
+    raise ValueError("the web archive contains no PDF or image")
+
+
 def store_upload(data: bytes) -> str:
     if len(data) > MAX_UPLOAD:
         raise ValueError("file too large (max. 20 MB)")
+    data = unwrap_webarchive(data)
     if not (data.startswith(b"%PDF") or _is_image(data)):
-        raise ValueError("unsupported file: use a PDF, PNG or JPG")
+        raise ValueError("unsupported file: use a PDF or an image (PNG, JPG, HEIC)")
     os.makedirs(UPLOAD_DIR, mode=0o700, exist_ok=True)
     with _lock:
         files = sorted((os.path.join(UPLOAD_DIR, f) for f in os.listdir(UPLOAD_DIR)), key=os.path.getmtime)
@@ -158,7 +189,12 @@ class Source:
         return self.img.size
 
     def text(self, page=0) -> str:
-        return self.doc[page].get_text() if self.is_pdf else ocr(self.img)
+        if not self.is_pdf:
+            return ocr(self.img)
+        text = self.doc[page].get_text()
+        if len(text.strip()) < 10:                               # a scan, photo or screenshot saved as PDF
+            text = ocr(self.page_image(page, 2000))
+        return text
 
     def page_image(self, page=0, max_side=1100) -> Image.Image:
         if self.is_pdf:

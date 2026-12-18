@@ -109,14 +109,23 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def _authorized(self) -> bool:
-        """With API_TOKEN set, /api/* needs "Authorization: Bearer <token>" or the UI's SameSite cookie
-        (images such as previews cannot send headers)."""
+        """With API_TOKEN set, /api/* needs "Authorization: Bearer <token>", Basic auth with the token as password
+        (iOS shortcuts), or the UI's SameSite cookie (images such as previews cannot send headers)."""
         if not config.API_TOKEN:
             return True
         expected = config.API_TOKEN.encode()
         header = self.headers.get("Authorization", "")
         if header.startswith("Bearer ") and hmac.compare_digest(header[7:].encode(), expected):
             return True
+        if header.startswith("Basic "):                          # iOS shortcut: any user name, the token as password
+            import base64
+            import binascii
+            try:
+                password = base64.b64decode(header[6:].strip()).partition(b":")[2]
+            except (binascii.Error, ValueError):
+                password = b""
+            if password and hmac.compare_digest(password, expected):
+                return True
         cookies = SimpleCookie(self.headers.get("Cookie", ""))
         cookie = cookies.get("labelprint_token")
         return bool(cookie) and hmac.compare_digest(unquote(cookie.value).encode(), expected)
@@ -129,9 +138,10 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/") and not self._authorized():
                 raise HTTPError(401, "unauthorized")
             for prefix, fn in routes.items():
-                if prefix.endswith("/") and path.startswith(prefix) and len(path) > len(prefix):
-                    return fn(unquote(path[len(prefix):]))
-                if path == prefix:
+                if prefix.endswith("/"):                         # "/api/x/" routes need something after the slash
+                    if path.startswith(prefix) and len(path) > len(prefix):
+                        return fn(unquote(path[len(prefix):]))
+                elif path == prefix:
                     return fn()
             if self.command in ("GET", "HEAD"):
                 return self._static(path)
@@ -142,8 +152,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(409, {"error": str(e)})
         except (ValueError, TypeError, KeyError, json.JSONDecodeError) as e:
             self._send(400, {"error": str(e)})
-        except OSError as e:
+        except (ConnectionError, TimeoutError, socket.timeout, socket.gaierror) as e:
             self._send(502, {"error": f"printer not reachable: {e}"})
+        except OSError as e:                                     # e.g. an unreadable image file
+            self._send(400, {"error": f"could not read the file: {e}"})
 
     def _static(self, path: str):
         name = "index.html" if path in ("", "/") else path.lstrip("/")
@@ -176,6 +188,7 @@ class Handler(BaseHTTPRequestHandler):
                                                     "application/json",
                                                     {"Content-Disposition": 'attachment; filename="labelprint-designs.json"'}),
             "/api/page/": self.page_png,
+            "/api/upload/": self.upload_info,
             "/api/render/": self.render_png,
         })
 
@@ -184,6 +197,11 @@ class Handler(BaseHTTPRequestHandler):
     def export_profiles(self):
         self._send(200, json.dumps(shipping.load_profiles(), ensure_ascii=False, indent=2), "application/json",
                    {"Content-Disposition": 'attachment; filename="labelprint-profiles.json"'})
+
+    def upload_info(self, uid):
+        """An earlier upload (e.g. made by an iOS shortcut), to open it in the editor."""
+        src = shipping.load_upload(uid)
+        self._send(200, {"id": uid, "pages": src.pages, "detected": shipping.detect_profile(src)})
 
     def page_png(self, uid):
         src = shipping.load_upload(uid)
@@ -315,7 +333,20 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, {"result": "sent"})
 
     def upload(self):
-        uid = shipping.store_upload(self._body(shipping.MAX_UPLOAD))
+        data = self._body(shipping.MAX_UPLOAD)
+        as_id = self.query.get("format") == "id"                 # for iOS shortcuts: just the id as plain text
+        try:
+            uid = shipping.store_upload(data)
+        except ValueError as e:
+            ctype = self.headers.get("Content-Type", "-")
+            print(f"upload rejected: {len(data)} bytes, starts {data[:12].hex()}, content-type {ctype}: {e}",
+                  file=sys.stderr, flush=True)
+            if as_id:                                            # the shortcut opens #upload=error:<reason>
+                from urllib.parse import quote
+                return self._send(200, "error:" + quote(str(e)), "text/plain")   # no spaces: it ends up in a URL
+            raise
+        if as_id:
+            return self._send(200, uid, "text/plain")
         src = shipping.load_upload(uid)
         self._send(200, {"id": uid, "pages": src.pages, "detected": shipping.detect_profile(src)})
 

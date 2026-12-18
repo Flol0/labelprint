@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.0 – 2026-12-18
+
+### New
+- **Share from the iPhone and Mac**: a ready-made shortcut ("Open in labelprint", linked under *Settings › Share
+  shortcut*) puts labelprint into the share sheet. It uploads the shared file (`POST /api/upload?format=id`) and opens
+  `…/#upload=<id>`, which shows it in the shipping tab with the preview – nothing prints until you tap *Print*.
+  It asks for server, user and app password on import and works with a login proxy (e.g. an authentik app password via
+  Basic auth) or labelprint's own `API_TOKEN`.
+- PDFs shown in Safari on the iPhone (webmail, document viewers) are fetched again inside Safari, with your login there,
+  instead of the empty PDF iOS would share.
+- iPhone photos (HEIC/HEIF) can be uploaded directly.
+- Safari web archives are unpacked (the PDF or image inside is used).
+- Shop detection also works for PDFs without a text layer (photos or scans saved as PDF): the page is read with OCR.
+- `API_TOKEN` is also accepted as the password of HTTP Basic auth.
+
+### Fixed
+- Images that lost their last byte on the way (e.g. when handed over from a phone) are read anyway.
+- Unreadable files no longer report "printer not reachable".
+
 ## 1.1.1 – 2026-12-16
 
 ### New

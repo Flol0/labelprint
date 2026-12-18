@@ -492,6 +492,43 @@ let installEvent = null;
 addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvent = e; $("installBtn").hidden = false; });
 $("installBtn").onclick = async () => { if (!installEvent) return; installEvent.prompt(); await installEvent.userChoice; installEvent = null; $("installBtn").hidden = true; };
 
+// ------------------------------------------------------------------ uploads opened by link (iOS shortcut)
+/* An iOS shortcut uploads the file itself (POST /api/upload) and then opens https://host/#upload=<id>&name=<file name>.
+   The page opens that upload in the shipping tab with the preview. */
+async function openUploadFromLink() {
+  if (!location.hash.startsWith("#upload=")) return false;
+  const params = new URLSearchParams(location.hash.slice(1));
+  history.replaceState(null, "", location.pathname + location.search);   // not again on reload
+  const id = (params.get("upload") || "").trim();
+  if (!id) { toast("The shortcut opened labelprint without an upload id – check its last steps", "err"); return true; }
+  if (id.startsWith("error:")) { toast("Upload from the shortcut failed: " + id.slice(6), "err"); return true; }
+  try {
+    const j = await api("/api/upload/" + encodeURIComponent(id));
+    upload = { ...j, name: params.get("name") || "" }; crop = null;
+    $("pageText").hidden = true;
+    $("rotate").value = 0;
+    $("pageSel").innerHTML = Array.from({ length: j.pages }, (_, i) => `<option value="${i}">${i + 1} / ${j.pages}</option>`).join("");
+    await loadProfiles(j.detected || "");
+    const p = profiles[j.detected];
+    if (p) { crop = p.crop; $("rotate").value = p.rotate; $("pageSel").value = Math.min(p.page || 0, j.pages - 1); }
+    $("detect").className = p ? "ok" : "no";
+    $("detect").textContent = p ? `✓ Recognised: ${j.detected}` : "No profile recognised – the label is cropped automatically, or drag a rectangle.";
+    profileForm();
+    showTab("ship");
+    $("work").classList.add("on");
+    loadPage(); preview();
+  } catch (e) { toast(e.message, "err"); }
+  return true;
+}
+addEventListener("hashchange", openUploadFromLink);
+
 // ------------------------------------------------------------------ start
-refreshStatus(true).then(() => { loadProfiles(); const t = localStorage.getItem("labelprint.tab"); if (t && $(t)) showTab(t); });
+refreshStatus(true).then(() => {
+  loadProfiles();
+  if (location.hash.startsWith("#upload=")) { openUploadFromLink(); return; }
+  const t = localStorage.getItem("labelprint.tab"); if (t && $(t)) showTab(t);
+});
 setInterval(refreshStatus, 20000);
+
+// share-shortcut card: show this instance's own address
+{ const s = document.getElementById("scServer"); if (s) s.textContent = location.origin; }

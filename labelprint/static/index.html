@@ -42,7 +42,7 @@
 <section id="ship" class="on">
   <div class="card">
     <div id="drop"><b>Choose a PDF or image</b>or drop it here · paste works too · photos and screenshots are fine</div>
-    <input type="file" id="file" accept="application/pdf,image/png,image/jpeg">
+    <input type="file" id="file" accept="application/pdf,image/png,image/jpeg,image/heic,image/heif">
   </div>
   <div id="work" class="cols">
     <div class="col">
@@ -314,6 +314,18 @@
       </ul>
       <button class="alt" id="installBtn" hidden>Install now</button>
       <p class="hint">Installing from Chrome/Edge needs HTTPS (or localhost).</p>
+    </div>
+    <div class="card">
+      <h2>Share shortcut (iPhone / Mac)</h2>
+      <p class="sub">Adds <i>Open in labelprint</i> to the share sheet: PDFs, images and PDFs shown in Safari open here in the preview – nothing prints until you tap <i>Print</i>.</p>
+      <ul class="steps">
+        <li><b>Server:</b> this page's address, e.g. <code id="scServer">https://label.example.com</code></li>
+        <li><b>User:</b> your login user (with an <code>API_TOKEN</code> any name).</li>
+        <li><b>Token:</b> an app password from your login (authentik: <i>Settings › Tokens and App passwords › Create App password</i>) or labelprint's <code>API_TOKEN</code>.</li>
+      </ul>
+      <p class="hint"><b>iPhone, PDFs shown in Safari (webmail):</b> turn on <i>Settings › Apps › Shortcuts › Advanced › Allow Running Scripts</i> (Safari's JavaScript must be on, the default) and answer <i>Always Allow</i> when the shortcut first asks for a site. Not needed on the Mac.</p>
+      <a class="btn alt" href="https://www.icloud.com/shortcuts/ae91df224036451f8e0747d98ca8442a" target="_blank" rel="noopener">Get the shortcut</a>
+      <p class="hint">The values stay in the shortcut on your device. Revoke access by deleting the app password.</p>
     </div>
   </div>
 </section>
