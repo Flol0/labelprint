@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.1 – 2026-12-18
+
+### Docs
+- Best practice for the share shortcut: a separate, labelprint-only user for its app password (README and the
+  *Settings › Share shortcut* card).
+
 ## 1.2.0 – 2026-12-18
 
 ### New

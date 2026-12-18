@@ -102,11 +102,24 @@ asks for three things:
 1. **Server** – the address of your labelprint, e.g. `https://label.example.com` (no trailing slash).
 2. **User** – your login user name. With labelprint's own `API_TOKEN` any name works.
 3. **Token** – a password that only this shortcut uses:
-   - **behind authentik:** create an *app password* – authentik › your user (top right) › *Settings* ›
-     *Tokens and App passwords* › *Create App password* (intent *App password*), pick an expiry, copy the key.
+   - **behind authentik:** an *app password* (see the best practice below) – authentik › your user (top right) ›
+     *Settings* › *Tokens and App passwords* › *Create App password*, pick an expiry, copy the key.
      The authentik application needs the `password` grant (proxy providers allow it by default).
      Delete the app password there to revoke the shortcut's access at any time.
    - **without a login proxy:** the value of `API_TOKEN` from your `.env` (leave it empty if you don't use one).
+
+> **Best practice: a separate user for the shortcut.** An authentik app password is not limited to one application –
+> it acts for the whole user: every app behind authentik that accepts Basic auth takes it, and depending on your login
+> flow it may even sign in to authentik itself. Created for your own (admin) account, a leaked shortcut would carry all
+> of your rights. Instead:
+>
+> 1. *Directory › Users › Create* a user such as `labelprint-shortcut` – no admin group, no other memberships.
+> 2. *Applications › labelprint › Policy / Group / User Bindings* › bind that user, so it may open labelprint only.
+> 3. As admin, *Directory › Tokens and App passwords › Create*: user `labelprint-shortcut`, intent *App password*,
+>    with an expiry – and put that user and key into the shortcut.
+>
+> One such user per person (or per device) lets you revoke a single phone without touching anything else.
+> labelprint's own `API_TOKEN` is already limited to labelprint.
 
 **iPhone settings for the Safari step** (only needed for PDFs shown in Safari, e.g. webmail):
 

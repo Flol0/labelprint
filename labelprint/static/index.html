@@ -321,7 +321,8 @@
       <ul class="steps">
         <li><b>Server:</b> this page's address, e.g. <code id="scServer">https://label.example.com</code></li>
         <li><b>User:</b> your login user (with an <code>API_TOKEN</code> any name).</li>
-        <li><b>Token:</b> an app password from your login (authentik: <i>Settings › Tokens and App passwords › Create App password</i>) or labelprint's <code>API_TOKEN</code>.</li>
+        <li><b>Token:</b> an app password (authentik: <i>Tokens and App passwords › Create App password</i>) or labelprint's <code>API_TOKEN</code>.</li>
+        <li><b>Best practice:</b> an app password acts for the whole user and works for every app behind your login. Create a separate user (e.g. <code>labelprint-shortcut</code>) that may only open labelprint, and use its app password – not your admin account's.</li>
       </ul>
       <p class="hint"><b>iPhone, PDFs shown in Safari (webmail):</b> turn on <i>Settings › Apps › Shortcuts › Advanced › Allow Running Scripts</i> (Safari's JavaScript must be on, the default) and answer <i>Always Allow</i> when the shortcut first asks for a site. Not needed on the Mac.</p>
       <a class="btn alt" href="https://www.icloud.com/shortcuts/ae91df224036451f8e0747d98ca8442a" target="_blank" rel="noopener">Get the shortcut</a>
