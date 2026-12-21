@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1 – 2026-12-21
+
+### Fixed
+- Double-tapping no longer zooms the page on phones (pinch zoom still works).
+
 ## 1.3.0 – 2026-12-21
 
 ### Improved (designer)

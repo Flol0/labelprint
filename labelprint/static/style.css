@@ -9,7 +9,8 @@
   :root { --bg: #f3f5f9; --card: #fff; --line: #dfe3ec; --txt: #161a23; --mut: #667085; --warnTxt: #8f5a00; --ok: #17803f; --bad: #c9303a; }
 }
 [hidden] { display: none !important; }
-* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation; }   /* no double-tap zoom on phones; scrolling and pinch zoom still work */
 body {
   margin: 0; font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   background: var(--bg); color: var(--txt);
