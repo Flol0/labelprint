@@ -31,7 +31,7 @@
   let icons = {};
   let designs = {};
   let selected = -1;
-  const history = [];
+  let openName = localStorage.getItem("labelprint.designName") || "";   // the saved design being edited
   const canvas = $("designCanvas");
 
   // ---------------------------------------------------------------- data
@@ -312,22 +312,86 @@
       try { await drawElement(ctx, el, box, fg, bg, dpi); } catch (e) { errors.push(e.message); }
     }
     if (seq !== renderSeq) return;                             // a newer render started meanwhile
+    const ink = state.invert ? 255 : 0;
+    let blank = true;
     const img = ctx.getImageData(0, 0, w, h), d = img.data;      // 1-bit: exactly what the printer gets
     for (let i = 0; i < d.length; i += 4) {
       const v = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000 < 128 ? 0 : 255;
       d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255;
+      if (v === ink) blank = false;
     }
     canvas.width = w; canvas.height = h;
     canvas.getContext("2d").putImageData(img, 0, 0);
     canvas.dataset.size = size;
+    canvas.dataset.blank = blank ? "1" : "";
     $("canvasWrap").classList.toggle("wide", mmW >= mmH);
     $("designError").textContent = [...new Set(errors)].join(" · ");
     $("designInfo").textContent = `${fmtSize(size)} · ${w} × ${h} dots at ${dpi} dpi – this is exactly what will be printed.` +
       (usesAsn() && currentAsn ? asnRange() : "");
     drawOverlay();
   }
-  let timer;
-  const later = () => { clearTimeout(timer); timer = setTimeout(render, 70); };
+  /* Redraw soon. Keeps redrawing during continuous changes (typing, sliders) instead of waiting for a pause. */
+  let timer = 0, again = false;
+  function later() {
+    if (timer) { again = true; return; }
+    timer = setTimeout(async () => {
+      again = false;
+      try { await render(); } finally { timer = 0; if (again) later(); }
+    }, 25);
+  }
+
+  /* While dragging, the label is not rendered from scratch: everything below and above the dragged element is
+     drawn once into a layer, and each screen refresh only puts the three layers together. */
+  function newLayer(w, h) {
+    const c = document.createElement("canvas");
+    c.width = w; c.height = h;
+    return c;
+  }
+  function sharpen(c) {                                          // same hard edges as the 1-bit result
+    const ctx = c.getContext("2d"), img = ctx.getImageData(0, 0, c.width, c.height), d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (!d[i + 3]) continue;
+      d[i] = d[i + 1] = d[i + 2] = d[i] < 128 ? 0 : 255; d[i + 3] = d[i + 3] < 128 ? 0 : 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    return c;
+  }
+  async function prepareLayers(index) {
+    await Promise.all([fontsReady, iconsReady]);
+    const { w, h, dpi } = sizeDots();
+    const fg = state.invert ? "#fff" : "#000", bg = state.invert ? "#000" : "#fff";
+    const elements = JSON.parse(JSON.stringify(state.elements)), el = elements[index];
+    const paint = async (list, box) => {
+      const c = newLayer(w, h), ctx = c.getContext("2d");
+      for (const e of list) { try { await drawElement(ctx, e, box || toDots(e, w, h), fg, bg, dpi); } catch { /* shown by render() */ } }
+      return sharpen(c);
+    };
+    const box = toDots(el, w, h);
+    return { w, h, dpi, fg, bg, el, box, below: await paint(elements.slice(0, index)), above: await paint(elements.slice(index + 1)),
+      own: await paint([el]), scratch: newLayer(w, h) };
+  }
+  function drawDrag() {
+    if (!drag) return;
+    drag.frame = 0;
+    const l = drag.layers;
+    if (!l || !drag.moved || canvas.width !== l.w || canvas.height !== l.h) return;
+    const ctx = canvas.getContext("2d"), box = toDots(state.elements[drag.i], l.w, l.h);
+    ctx.fillStyle = l.bg; ctx.fillRect(0, 0, l.w, l.h);
+    ctx.drawImage(l.below, 0, 0);
+    if (!drag.corner) ctx.drawImage(l.own, Math.round(box.x - l.box.x), Math.round(box.y - l.box.y));
+    else if (l.el.type === "icon") {                             // scale the picture; drawn sharply on release
+      const from = Math.min(l.box.w, l.box.h), to = Math.min(box.w, box.h);
+      ctx.drawImage(l.own, l.box.x + (l.box.w - from) / 2, l.box.y + (l.box.h - from) / 2, from, from,
+        box.x + (box.w - to) / 2, box.y + (box.h - to) / 2, to, to);
+    } else {
+      const sctx = l.scratch.getContext("2d");
+      sctx.clearRect(0, 0, l.w, l.h);
+      drawElement(sctx, l.el, box, l.fg, l.bg, l.dpi).catch(() => {});   // draws at once, only icons are asynchronous
+      ctx.drawImage(l.scratch, 0, 0);
+    }
+    ctx.drawImage(l.above, 0, 0);
+  }
+  const dragFrame = () => { if (drag && !drag.frame) drag.frame = requestAnimationFrame(drawDrag); };
   function asnRange() {
     const n = +$("designCopies").value || 1;
     const manual = parseInt($("dAsnStart") ? $("dAsnStart").value : "", 10);
@@ -351,66 +415,117 @@
     if (state.mode !== "free") { overlay.innerHTML = ""; return; }
     overlay.innerHTML = state.elements.map((e, i) =>
       `<div class="el${i === selected ? " sel" : ""}" data-i="${i}" style="left:${e.x * 100}%;top:${e.y * 100}%;width:${e.w * 100}%;height:${e.h * 100}%">` +
-      (i === selected ? '<span class="handle" data-handle="1"></span>' : "") + "</div>").join("") +
+      (i === selected ? ["nw", "ne", "sw", "se"].map((c) => `<span class="handle ${c}" data-handle="${c}"></span>`).join("") : "") + "</div>").join("") +
       '<div class="guide v" hidden></div><div class="guide h" hidden></div>';
   }
 
-  const snap = (v) => Math.round(v * 200) / 200;                 // 0.5 % grid
+  /* Snap edges and centres to the label's centre and to the other elements. */
+  const snapTargets = (pos, len, skip) => [0.5, ...state.elements.flatMap((e, j) => (j === skip ? [] : [e[pos], e[pos] + e[len] / 2, e[pos] + e[len]]))];
+  function nearest(points, targets, tolerance) {
+    let best = null;
+    for (const t of targets) for (const p of points) {
+      const d = t - p;
+      if (Math.abs(d) <= tolerance && (!best || Math.abs(d) < Math.abs(best.d))) best = { d, at: t };
+    }
+    return best;
+  }
+  const between = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const snap = (v) => Math.round(v * 1000) / 1000;               // fine enough to follow the finger smoothly
   let drag = null;
   overlay.addEventListener("pointerdown", (e) => {
+    if (typingIn(document.activeElement)) document.activeElement.blur();   // keys now mean the element, not the text field
     const target = e.target.closest(".el");
     if (!target) { if (selected !== -1) { selected = -1; drawOverlay(); renderProps(); renderElementList(); } return; }
     e.preventDefault();
-    const i = +target.dataset.i;
+    const i = +target.dataset.i, before = selected;
     if (i !== selected) { selected = i; drawOverlay(); renderProps(); renderElementList(); }
     const r = overlay.getBoundingClientRect();
-    drag = { i, resize: !!e.target.dataset.handle, sx: e.clientX, sy: e.clientY, rw: r.width, rh: r.height,
-      start: { ...state.elements[i] }, moved: false };
+    drag = { i, corner: e.target.dataset.handle || "", isNew: i !== before, sx: e.clientX, sy: e.clientY, rw: r.width, rh: r.height,
+      start: { ...state.elements[i] }, moved: false, frame: 0, layers: null };
+    const current = drag;                                        // ready by the time the finger moves
+    prepareLayers(i).then((l) => { current.layers = l; if (drag === current && current.moved) dragFrame(); });
     overlay.setPointerCapture(e.pointerId);
   });
   overlay.addEventListener("pointermove", (e) => {
     if (!drag) return;
     const dx = (e.clientX - drag.sx) / drag.rw, dy = (e.clientY - drag.sy) / drag.rh;
     if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 3) return;
-    if (!drag.moved) { pushHistory(); drag.moved = true; }
+    if (!drag.moved) { drag.moved = true; renderSeq++; }           // a render still under way must not paint over it
     const el = state.elements[drag.i], s = drag.start;
-    const gv = overlay.querySelector(".guide.v"), gh = overlay.querySelector(".guide.h");
-    if (drag.resize) {
-      el.w = Math.max(0.03, Math.min(1 - s.x, snap(s.w + dx)));
-      el.h = Math.max(0.03, Math.min(1 - s.y, snap(s.h + dy)));
-    } else {
-      el.x = Math.max(0, Math.min(1 - s.w, snap(s.x + dx)));
-      el.y = Math.max(0, Math.min(1 - s.h, snap(s.y + dy)));
-      const cx = el.x + el.w / 2, cy = el.y + el.h / 2;           // snap to the label's centre lines
-      gv.hidden = Math.abs(cx - 0.5) > 0.015; if (!gv.hidden) el.x = 0.5 - el.w / 2;
-      gh.hidden = Math.abs(cy - 0.5) > 0.015; if (!gh.hidden) el.y = 0.5 - el.h / 2;
+    for (const [pos, len, delta, size, near, guide] of [["x", "w", dx, drag.rw, "w", ".guide.v"], ["y", "h", dy, drag.rh, "n", ".guide.h"]]) {
+      const targets = e.altKey ? [] : snapTargets(pos, len, drag.i), tolerance = 4 / size;   // Alt: no snapping
+      let hit;
+      if (drag.corner) {                                         // the opposite corner stays where it is
+        const start = s[pos], end = s[pos] + s[len], low = drag.corner.includes(near);
+        const edge = snap((low ? start : end) + delta);
+        hit = nearest([edge], targets, tolerance);
+        const v = hit ? hit.at : edge;
+        if (low) { el[pos] = between(v, 0, end - 0.03); el[len] = end - el[pos]; } else el[len] = between(v, start + 0.03, 1) - start;
+      } else {
+        const v = between(snap(s[pos] + delta), 0, 1 - s[len]);
+        hit = nearest([v, v + s[len] / 2, v + s[len]], targets, tolerance);
+        el[pos] = between(v + (hit ? hit.d : 0), 0, 1 - s[len]);
+      }
+      const g = overlay.querySelector(guide);
+      g.hidden = !hit;
+      if (hit) g.style[pos === "x" ? "left" : "top"] = hit.at * 100 + "%";
     }
     const div = overlay.querySelector(`.el[data-i="${drag.i}"]`);
     Object.assign(div.style, { left: el.x * 100 + "%", top: el.y * 100 + "%", width: el.w * 100 + "%", height: el.h * 100 + "%" });
-    later();
+    dragFrame();
   });
   const endDrag = () => {
     if (!drag) return;
-    const moved = drag.moved;
+    const { moved, isNew } = drag;
+    cancelAnimationFrame(drag.frame);
     drag = null;
     overlay.querySelectorAll(".guide").forEach((g) => (g.hidden = true));
-    if (moved) { store(); renderProps(); }
+    if (moved) { store(); renderProps(); render(); }
+    else if (isNew && innerWidth < 1000) scrollBelowPreview($("props"), true);   // tapped: show its settings
   };
+  overlay.addEventListener("dblclick", () => { const t = $("pText") || $("pData") || $("pSsid"); if (t) { t.focus(); t.select(); } });
   overlay.addEventListener("pointerup", endDrag);
   overlay.addEventListener("pointercancel", endDrag);
 
-  function pushHistory() {
-    history.push(JSON.stringify(state.elements));
-    if (history.length > 40) history.shift();
-    $("undo").disabled = false;
+  // ---------------------------------------------------------------- undo / redo
+  /* store() records every change of the design – typing, templates, opening another design, free layout – so
+     nothing is lost by a wrong tap. Quick changes of the same field become one step. */
+  const undoStack = [], redoStack = [];
+  const snapshot = () => JSON.stringify({ name: openName, state });
+  let last = snapshot(), lastKind = "", lastAt = 0;
+  function store() {
+    const now = snapshot();
+    if (now !== last) {
+      const a = JSON.parse(last), b = JSON.parse(now);
+      const structural = a.name !== b.name || a.state.elements.length !== b.state.elements.length;   // always its own step
+      const kind = structural ? "" : [...Object.keys(b.state).filter((k) => JSON.stringify(a.state[k]) !== JSON.stringify(b.state[k]))].join();
+      if (!kind || kind !== lastKind || Date.now() - lastAt > 800 || !undoStack.length) undoStack.push(last);
+      if (undoStack.length > 100) undoStack.shift();
+      redoStack.length = 0;
+      last = now; lastKind = kind; lastAt = Date.now();
+    }
+    persist();
   }
-  $("undo").onclick = () => {
-    if (!history.length) return;
-    state.elements = JSON.parse(history.pop());
-    if (selected >= state.elements.length) selected = -1;
-    $("undo").disabled = !history.length;
-    store(); renderElementList(); renderProps(); later();
-  };
+  function persist() {
+    localStorage.setItem("labelprint.design", JSON.stringify(state));
+    localStorage.setItem("labelprint.designName", openName);
+    $("undo").disabled = !undoStack.length;
+    $("redo").disabled = !redoStack.length;
+    syncSave();
+  }
+  function travel(from, to) {
+    if (!from.length) return;
+    if (document.activeElement) document.activeElement.blur();   // the form skips the focused field
+    to.push(snapshot());
+    last = from.pop(); lastKind = "";
+    const s = JSON.parse(last);
+    state = s.state;
+    if (s.name !== openName) { openName = s.name; $("designName").value = openName; }
+    if (selected >= state.elements.length || state.mode !== "free") selected = -1;
+    persist(); syncForm(); later(); markDesign();
+  }
+  $("undo").onclick = () => travel(undoStack, redoStack);
+  $("redo").onclick = () => travel(redoStack, undoStack);
 
   // ---------------------------------------------------------------- free layout: element list & properties
   const elLabel = (e) => e.type === "text" ? (fill(e.text).split("\n")[0].slice(0, 18) || "Text")
@@ -419,7 +534,7 @@
 
   function renderElementList() {
     $("elementList").innerHTML = state.elements.map((e, i) =>
-      `<span class="chip pick${i === selected ? " on" : ""}" data-i="${i}">${svgTag(ELEMENT_TYPES[e.type].icon, 16)} ${esc(elLabel(e))}</span>`).join("")
+      `<span class="chip pick${i === selected ? " on" : ""}" role="button" tabindex="0" data-i="${i}">${svgTag(ELEMENT_TYPES[e.type].icon, 16)} ${esc(elLabel(e))}</span>`).join("")
       || '<span class="hint">No elements – add one above.</span>';
     $("elementList").querySelectorAll(".chip").forEach((c) => (c.onclick = () => { selected = +c.dataset.i; renderElementList(); renderProps(); drawOverlay(); }));
   }
@@ -435,7 +550,6 @@
   }
   function updateEl(changes) {
     if (selected < 0) return;
-    pushHistory();
     Object.assign(state.elements[selected], changes);
     store(); later(); renderElementList();
   }
@@ -473,7 +587,7 @@
         <button type="button" class="alt" data-s="-1" title="Smaller">−</button><button type="button" class="alt" data-s="1" title="Bigger">+</button>
         <button type="button" class="alt" data-c="h" title="Center horizontally">⇹</button><button type="button" class="alt" data-c="v" title="Center vertically">⇳</button>
       </div>
-      <div class="btns"><button type="button" class="alt" id="pDup">Duplicate</button><button type="button" class="alt" id="pFront">To front</button>
+      <div class="btns three"><button type="button" class="alt" id="pDup">Duplicate</button><button type="button" class="alt" id="pFront">To front</button>
         <button type="button" class="alt" id="pBack">To back</button><button type="button" class="danger" id="pDel">Delete</button></div>`;
     p.innerHTML = html;
 
@@ -481,8 +595,7 @@
     if ($("pWeight")) $("pWeight").value = e.weight || 400;
     if ($("pAlign")) $("pAlign").value = e.align || "left";
     if ($("pSec")) $("pSec").value = e.wifi.sec || "WPA";
-    let typing = false;                                          // one undo step per edit session, not per key
-    const typed = (fn) => () => { if (!typing) { pushHistory(); typing = true; } fn(); store(); later(); renderElementList(); };
+    const typed = (fn) => () => { fn(); store(); later(); renderElementList(); };
     on("pText", "input", typed(() => (e.text = $("pText").value)));
     on("pData", "input", typed(() => (e.data = $("pData").value)));
     on("pSsid", "input", typed(() => (e.wifi.ssid = $("pSsid").value)));
@@ -519,14 +632,12 @@
       drawOverlay(); renderProps();
     }));
     on("pDup", "click", () => {
-      pushHistory();
       const copy = JSON.parse(JSON.stringify(e));
       copy.x = Math.min(1 - copy.w, copy.x + 0.04); copy.y = Math.min(1 - copy.h, copy.y + 0.04);
       state.elements.push(copy); selected = state.elements.length - 1;
-      store(); later(); renderElementList(); renderProps();
+      store(); later(); renderElementList(); renderProps(); drawOverlay();
     });
     const reorder = (front) => {
-      pushHistory();
       const [it] = state.elements.splice(selected, 1);
       if (front) state.elements.push(it); else state.elements.unshift(it);
       selected = front ? state.elements.length - 1 : 0;
@@ -535,30 +646,35 @@
     on("pFront", "click", () => reorder(true));
     on("pBack", "click", () => reorder(false));
     on("pDel", "click", () => {
-      pushHistory();
       state.elements.splice(selected, 1); selected = -1;
       store(); later(); renderElementList(); renderProps();
     });
+  }
+
+  /* Phones: the preview sticks to the top, so bring a card into view right below it. */
+  function scrollBelowPreview(el, onlyIfHidden = false) {
+    const covered = $("designPreviewCard").offsetHeight + 12, top = el.getBoundingClientRect().top;
+    if (onlyIfHidden && top >= covered && top < innerHeight - 200) return;
+    scrollTo({ top: top + scrollY - covered, behavior: "smooth" });
   }
 
   function enterFree() {
     const { w, h, dpi } = sizeDots();
     state.elements = templateElements(state, w, h, dpi).map((e) => toFrac(e, w, h));
     state.mode = "free";
-    selected = -1; history.length = 0; $("undo").disabled = true;
+    selected = -1;
     store(); syncForm(); later();
-    if (innerWidth < 1000) $("elementsCard").scrollIntoView({ behavior: "smooth", block: "start" });
+    if (innerWidth < 1000) scrollBelowPreview($("elementsCard"));
   }
   $("customize").onclick = enterFree;
   $("backToTemplate").onclick = () => {
-    if (!confirm("Discard your custom layout and go back to the template?")) return;
     state.mode = "template"; state.elements = []; selected = -1;
     store(); syncForm(); later();
+    toast("Back to the template – Undo restores your layout");
   };
 
   // ---------------------------------------------------------------- form (template mode)
   const fieldInputs = { title: "dTitle", subtitle: "dSubtitle", text: "dText", qr: "dQr", barcode: "dBarcode", ssid: "dSsid", pass: "dPass" };
-  function store() { localStorage.setItem("labelprint.design", JSON.stringify(state)); }
 
   function syncForm() {
     const free = state.mode === "free";
@@ -609,16 +725,19 @@
     $("templates").innerHTML = Object.entries(TEMPLATES).map(([id, t]) =>
       `<button type="button" class="alt" data-t="${id}">${svgTag(t.icon, 22)}<span>${t.name}</span></button>`).join("");
     $("templates").querySelectorAll("button").forEach((b) => (b.onclick = () => {
-      if (state.mode === "free" && !confirm("Switch to this template? Your custom layout is discarded.")) return;
-      set({ template: b.dataset.t, mode: "template", elements: [] });
+      const wasFree = state.mode === "free";
+      selected = -1;
+      // the placeholder title of a fresh design makes no sense on a Wi-Fi label
+      set({ template: b.dataset.t, mode: "template", elements: [], ...(b.dataset.t === "wifi" && state.title === DEFAULT.title ? { title: "" } : {}) });
+      if (wasFree) toast("Layout replaced – Undo restores yours");
       if (b.dataset.t === "asn") fetchAsn().then(later);
     }));
     $("addBar").innerHTML = Object.entries(ELEMENT_TYPES).map(([t, d]) =>
       `<button type="button" class="alt" data-add="${t}">${svgTag(d.icon, 18)}<span>${d.name}</span></button>`).join("");
     $("addBar").querySelectorAll("button").forEach((b) => (b.onclick = () => {
-      pushHistory();
-      state.elements.push(newElement(b.dataset.add));
-      selected = state.elements.length - 1;
+      const el = newElement(b.dataset.add);
+      if (el.type === "box") { state.elements.unshift(el); selected = 0; }   // behind the rest, which stays tappable
+      else { state.elements.push(el); selected = state.elements.length - 1; }
       store(); later(); renderElementList(); renderProps(); drawOverlay();
     }));
   }
@@ -628,9 +747,11 @@
   function showIcons(filter = "") {
     const f = filter.trim().toLowerCase();
     const current = pickCallback ? null : state.icon;
-    const names = Object.keys(icons).filter((n) => !f || icons[n].tags.includes(f));
+    const words = f.split(/\s+/).filter(Boolean);
+    const names = Object.keys(icons).filter((n) => words.every((w) => icons[n].tags.includes(w) || n.includes(w)));
     $("iconGrid").innerHTML = '<button type="button" class="alt" data-icon=""><svg viewBox="0 0 24 24" width="28" height="28"></svg><span>none</span></button>' +
-      names.map((n) => `<button type="button" class="alt${n === current ? " on" : ""}" data-icon="${n}" title="${n}">${svgTag(n, 28)}<span>${n.replace(/-/g, " ")}</span></button>`).join("");
+      names.map((n) => `<button type="button" class="alt${n === current ? " on" : ""}" data-icon="${n}" title="${n}">${svgTag(n, 28)}<span>${n.replace(/-/g, " ")}</span></button>`).join("") +
+      (names.length ? "" : '<p class="hint" style="grid-column:1/-1">No icon found – try another (English) word.</p>');
     $("iconGrid").querySelectorAll("button").forEach((b) => (b.onclick = () => {
       const name = b.dataset.icon;
       if (pickCallback) { pickCallback(name); renderProps(); } else set({ icon: name });
@@ -678,36 +799,46 @@
     }
     await render();
     if ($("designError").textContent) throw new Error($("designError").textContent);
+    if (canvas.dataset.blank) throw new Error("The label is empty – add some content first");
     // the label's own title first; the design name only while the loaded design is unchanged
-    const saved = designs[$("designName").value.trim()];
-    const title = fill(state.title).split("\n")[0].trim() || (saved && JSON.stringify(saved) === JSON.stringify(state) ? $("designName").value.trim() : "") ||
+    const name = openName, clean = isSaved();
+    const title = fill(state.title).split("\n")[0].trim() || (clean ? name : "") ||
       (state.mode === "free" ? "Custom label" : TEMPLATES[state.template].name);
     printed(await api("/api/print-image", { method: "POST", json: {
       png: canvas.toDataURL("image/png"), size: canvas.dataset.size, copies, title, design: state } }));
   });
 
+  // same key order on both sides, so designs saved by older versions compare correctly
+  const normal = (d) => JSON.stringify(Object.keys(DEFAULT).map((k) => (d[k] === undefined ? DEFAULT[k] : d[k])));
+  const isSaved = () => !!designs[openName] && normal(designs[openName]) === normal(state);
+  function syncSave() {
+    const name = $("designName").value.trim(), clean = name === openName && isSaved();
+    $("saveDesign").textContent = clean ? "Saved ✓" : designs[name] ? "Update" : "Save";
+    $("saveDesign").disabled = clean;
+    $("saveHint").textContent = !openName || !designs[openName] ? "" : clean ? "" : isSaved() ? "" : `"${openName}" has unsaved changes.`;
+  }
+  function markDesign() {
+    $("designList").querySelectorAll(".chip[data-name]").forEach((c) => c.classList.toggle("on", c.dataset.name === openName));
+    syncSave();
+  }
+  /* Open a design ("" = not a saved one). The previous one stays reachable with Undo. */
+  function openDesign(design, name) {
+    state = { ...DEFAULT, ...JSON.parse(JSON.stringify(design)) };
+    openName = name; $("designName").value = name;
+    selected = -1; lastKind = "";
+    store(); syncForm(); render(); markDesign();
+  }
+
   async function loadDesigns() {
     designs = await api("/api/designs");
     const names = Object.keys(designs).sort((a, b) => a.localeCompare(b));
-    const current = $("designName").value.trim();
-    $("designList").innerHTML = '<span class="chip pick new" data-new="1">＋ New</span>' +
-      names.map((n) => `<span class="chip pick${n === current ? " on" : ""}" data-name="${esc(n)}">${esc(n)}<button data-del="${esc(n)}" title="Delete">×</button></span>`).join("");
-    $("saveDesign").textContent = designs[current] ? "Update" : "Save";
+    $("designList").innerHTML = '<span class="chip pick new" role="button" tabindex="0" data-new="1">+ New</span>' +
+      names.map((n) => `<span class="chip pick" role="button" tabindex="0" data-name="${esc(n)}">${esc(n)}<button data-del="${esc(n)}" title="Delete" aria-label="Delete ${esc(n)}">×</button></span>`).join("");
+    markDesign();
     $("designList").querySelectorAll(".chip").forEach((c) => (c.onclick = (e) => {
       if (e.target.dataset.del) return;
-      if (c.dataset.new) {
-        state = { ...DEFAULT, size: state.size, title: "" };
-        $("designName").value = "";
-        selected = -1; history.length = 0; $("undo").disabled = true;
-        store(); syncForm(); render(); loadDesigns();
-        return;
-      }
-      state = { ...DEFAULT, ...designs[c.dataset.name] };
-      $("designName").value = c.dataset.name;
-      $("designList").querySelectorAll(".chip").forEach((x) => x.classList.toggle("on", x === c));
-      $("saveDesign").textContent = "Update";
-      selected = -1; history.length = 0; $("undo").disabled = true;
-      store(); syncForm(); render();
+      if (c.dataset.new) return openDesign({ size: state.size, title: "" }, "");
+      openDesign(designs[c.dataset.name], c.dataset.name);
       if (innerWidth < 1000) scrollTo({ top: $("designPreviewCard").offsetTop, behavior: "smooth" });
     }));
     $("designList").querySelectorAll("button[data-del]").forEach((b) => (b.onclick = async () => {
@@ -719,11 +850,13 @@
   $("saveDesign").onclick = async () => {
     const name = $("designName").value.trim();
     if (!name) return toast("Enter a name for the design", "err");
-    if (designs[name] && !confirm(`Overwrite the saved design "${name}"?`)) return;
-    try { await api("/api/designs/" + encodeURIComponent(name), { method: "PUT", json: state }); toast(designs[name] ? "Design updated" : "Design saved"); loadDesigns(); }
+    if (designs[name] && name !== openName && !confirm(`Overwrite the saved design "${name}"?`)) return;
+    try { await api("/api/designs/" + encodeURIComponent(name), { method: "PUT", json: state }); toast(designs[name] ? "Design updated" : "Design saved"); openName = name; last = snapshot(); await loadDesigns(); persist(); }
     catch (e) { toast(e.message, "err"); }
   };
-  $("designName").addEventListener("input", () => ($("saveDesign").textContent = designs[$("designName").value.trim()] ? "Update" : "Save"));
+  $("designName").addEventListener("input", syncSave);
+  $("designName").addEventListener("keydown", (e) => { if (e.key === "Enter" && !$("saveDesign").disabled) $("saveDesign").click(); });
+  $("designName").value = openName;
   $("exportDesigns").onclick = async () => {
     try {
       const r = await api("/api/designs.json", { raw: true });
@@ -750,9 +883,14 @@
       if (confirm(`Print ${n} × ${fmtSize(sizeDots().size)} label${n > 1 ? "s" : ""}?`)) $("printDesign").click();
       return;
     }
-    if (state.mode !== "free" || typingIn(e.target)) return;
-    if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); $("undo").click(); return; }
+    if (typingIn(e.target)) return;                             // fields keep the browser's own undo
+    if (e.target.matches && e.target.matches(".chip.pick") && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.target.click(); return; }
+    const key = e.key.toLowerCase();
+    if (mod && (key === "y" || (key === "z" && e.shiftKey))) { e.preventDefault(); $("redo").click(); return; }
+    if (mod && key === "z") { e.preventDefault(); $("undo").click(); return; }
+    if (state.mode !== "free") return;
     if (selected < 0) return;
+    if (mod && key === "d") { e.preventDefault(); $("pDup").click(); return; }
     const el = state.elements[selected];
     const { mmW, mmH } = sizeDots();
     const step = e.shiftKey ? 5 : 0.5;
@@ -764,7 +902,6 @@
       drawOverlay(); renderProps();
     } else if (e.key === "Delete" || e.key === "Backspace") {
       e.preventDefault();
-      pushHistory();
       state.elements.splice(selected, 1); selected = -1;
       store(); later(); renderElementList(); renderProps(); drawOverlay();
     } else if (e.key === "Escape") { selected = -1; drawOverlay(); renderProps(); renderElementList(); }
@@ -774,21 +911,17 @@
   window.designer = {
     render,
     load(design, name = "") {
-      state = { ...DEFAULT, ...design };
-      $("designName").value = name;
-      selected = -1; history.length = 0; $("undo").disabled = true;
-      store(); syncForm(); render(); loadDesigns();
+      openDesign(design, name);
     },
     sizesChanged() {
       buildTemplates();
       if (usesAsn() && !currentAsn) fetchAsn().then(later);
       $("designSize").innerHTML = cfg.label_sizes.map((s) => `<option value="${s}">${fmtSize(s)}</option>`).join("");
-      if (!state.size || !cfg.label_sizes.includes(state.size)) state.size = cfg.label_sizes[cfg.label_sizes.length - 1];
+      if (!state.size || !cfg.label_sizes.includes(state.size)) { state.size = cfg.label_sizes[cfg.label_sizes.length - 1]; if (!undoStack.length) last = snapshot(); }
       syncForm(); later();
     },
   };
 
-  $("undo").disabled = true;
   iconsReady.then(() => { buildTemplates(); syncForm(); if (cfg) window.designer.sizesChanged(); });
   loadDesigns().catch(() => {});
 })();

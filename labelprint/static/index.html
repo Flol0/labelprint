@@ -89,6 +89,7 @@
     <p class="hint" id="designInfo"></p>
     <p class="result bad" id="designError"></p>
     <div class="row printRow" style="align-items:end">
+      <div class="undoBtns"><button class="alt" id="undo" type="button" title="Undo (Ctrl/⌘+Z)" aria-label="Undo" disabled><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button><button class="alt" id="redo" type="button" title="Redo (Ctrl/⌘+Shift+Z)" aria-label="Redo" disabled><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></svg></button></div>
       <div class="narrow"><label for="designCopies" id="designCopiesLabel">Copies</label><input id="designCopies" type="number" inputmode="numeric" min="1" max="500" value="1"></div>
       <div><button id="printDesign" style="margin:0">Print</button></div>
     </div>
@@ -97,10 +98,6 @@
     <div class="card" id="designsCard">
       <h2>My designs</h2>
       <div class="chips scroller" id="designList"></div>
-      <div class="row" style="align-items:end">
-        <div><label for="designName">Save current design as</label><input id="designName" placeholder="e.g. Pantry jar"></div>
-        <div class="narrow"><button class="alt" id="saveDesign" style="margin:0">Save</button></div>
-      </div>
       <details class="more"><summary>Share designs</summary>
         <div class="btns"><button class="alt" id="exportDesigns">Export file</button><button class="alt" id="importDesigns">Import file</button></div>
       </details>
@@ -110,15 +107,14 @@
       <h2>Layout</h2>
       <div class="templates scroller" id="templates"></div>
       <label for="designSize">Label size</label><select id="designSize"></select>
-      <button class="alt" id="customize" type="button">✥ Customize – move &amp; resize elements</button>
+      <button class="alt" id="customize" type="button">Move &amp; resize freely</button>
       <div class="btns" id="freeBar" hidden>
-        <button class="alt" id="undo" type="button">↶ Undo</button>
         <button class="alt" id="backToTemplate" type="button">Back to template</button>
       </div>
     </div>
     <div class="card" id="elementsCard" hidden>
       <h2>Elements</h2>
-      <p class="sub">Drag in the preview to move, drag the round corner to resize, tap to edit.<span class="pcOnly"> Keys: arrows move, Delete removes, Ctrl/⌘+Z undoes.</span></p>
+      <p class="sub">Drag in the preview to move, drag a corner to resize, tap to edit.<span class="pcOnly"> Keys: arrows move, Delete removes, Ctrl/⌘+D duplicates, Alt while dragging turns snapping off.</span></p>
       <div class="addBar" id="addBar"></div>
       <div class="chips" id="elementList" style="margin-top:.7rem"></div>
       <div id="props"></div>
@@ -165,6 +161,14 @@
         </div>
         <p class="hint" id="sizeHint">Slider far left = Auto (text fills its area), otherwise a fixed size in points.</p>
       </div>
+    </div>
+    <div class="card" id="saveCard">
+      <h2>Save</h2>
+      <div class="row" style="align-items:end">
+        <div><label for="designName" style="margin-top:0">Save this design as</label><input id="designName" placeholder="e.g. Pantry jar"></div>
+        <div class="narrow"><button class="alt" id="saveDesign" style="margin:0">Save</button></div>
+      </div>
+      <p class="hint" id="saveHint"></p>
     </div>
   </div>
 </section>

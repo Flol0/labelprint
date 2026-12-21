@@ -145,11 +145,18 @@ footer { text-align: center; color: var(--mut); font-size: .78rem; margin: 2rem 
 .canvasWrap.free #overlay { touch-action: none; cursor: default; }
 #overlay .el { position: absolute; outline: 1px dashed rgba(42, 143, 155, .55); cursor: move; }
 #overlay .el.sel { outline: 2px solid var(--acc); background: rgba(42, 143, 155, .08); }
-#overlay .handle { position: absolute; right: -11px; bottom: -11px; width: 22px; height: 22px; border-radius: 50%;
+#overlay .handle { position: absolute; width: 22px; height: 22px; border-radius: 50%;
   background: var(--acc); border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .4); cursor: nwse-resize; }
 #overlay .handle::before { content: ""; position: absolute; inset: -12px; }   /* bigger touch target */
+#overlay .handle.nw, #overlay .handle.sw { left: -11px; } #overlay .handle.ne, #overlay .handle.se { right: -11px; }
+#overlay .handle.nw, #overlay .handle.ne { top: -11px; } #overlay .handle.sw, #overlay .handle.se { bottom: -11px; }
+#overlay .handle.ne, #overlay .handle.sw { cursor: nesw-resize; }
 #overlay .guide { position: absolute; background: #e5484d; pointer-events: none; }
 #overlay .guide.v { left: 50%; top: 0; bottom: 0; width: 1px; } #overlay .guide.h { top: 50%; left: 0; right: 0; height: 1px; }
+.row > .undoBtns { flex: 0 0 auto; display: flex; gap: .35rem; }
+.undoBtns button { margin: 0; width: 2.9rem; height: 2.9rem; padding: 0; display: grid; place-items: center; }
+.undoBtns svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#saveHint:empty { display: none; }
 .addBar { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.2rem, 1fr)); gap: .45rem; }
 .addBar button { margin: 0; display: flex; align-items: center; justify-content: center; gap: .35rem; padding: .55rem .3rem; font-size: .82rem; }
 .chip.on { border-color: var(--acc); background: rgba(42, 143, 155, .15); }
@@ -189,6 +196,8 @@ code { font-size: .85em; background: var(--bg); padding: .05rem .3rem; border-ra
     box-shadow: 0 8px 18px rgba(0, 0, 0, .18); }
   #designPreviewCard .designPreview { padding: .4rem; }
   #designCanvas { max-height: 19vh; }
+  .canvasWrap.free:not(.wide) #designCanvas { max-height: 42vh; }   /* room to grab elements on tall labels */
+  #designPreviewCard .printRow > .narrow { flex-basis: 4.2rem; }
   #designError:empty { display: none; }
   #designCanvas.wide { width: auto; max-width: 100%; }
   #designInfo { display: none; }

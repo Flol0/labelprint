@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.3.0 – 2026-12-21
+
+### Improved (designer)
+- **Undo and redo for everything** – typing, style, switching the layout, "New" and opening another design – right next
+  to *Print*. Nothing is lost by a wrong tap, so the "discard your layout?" questions are gone.
+- Free layout: resize at all four corners; elements snap to each other's edges and centres, not only to the label's
+  centre (Alt turns it off); double-click edits the text; Ctrl/⌘+D duplicates.
+- Moving and resizing elements follows the finger: the picture is redrawn with every screen refresh instead of only after
+  a pause. Sliders and typing update the preview continuously too.
+- Phones: tall labels (e.g. 100 × 150) are shown much larger while arranging, and tapping an element brings up its settings.
+- Saving moved below the content; the button shows whether there are unsaved changes, and the design being edited is
+  remembered after a reload.
+- Icon search understands several words.
+
+### Fixed
+- A new frame is placed behind the other elements instead of covering them.
+- After editing a text, Delete and the arrow keys act on the element clicked in the preview again.
+- An empty label is no longer printed.
+
 ## 1.2.2 – 2026-12-21
 
 ### Improved

@@ -65,14 +65,14 @@ Open **http://&lt;your-docker-host&gt;:8090**. On a phone you can add it to the 
 2. Fill in the fields; tap **Icon** to search the icon library (e.g. "kitchen", "fragile", "tools"). Text shrinks to fit its box.
 3. Options: centred text, border, white on black, extra bold title, **title and text size** (slider: far left = *Auto* fills the area, otherwise a fixed size in points). `{date}` prints today's date.
 4. **Wi-Fi:** the *Wi-Fi* layout turns network name, password and security into a QR code that phones join with one scan (optionally with the password printed as text).
-5. **Customize layout** turns the current layout into single elements: drag an element in the preview to move it (it snaps to the centre lines), drag its round corner to resize. Tap an element to edit its content (text elements have their own size slider, Auto or fixed pt); the arrow buttons and mm fields position it precisely – handy on a phone. *Add* text, icons, QR or Wi-Fi codes, barcodes and frames; *Undo* steps back; *Back to template* discards the custom layout.
+5. **Move & resize freely** turns the current layout into single elements: drag an element in the preview to move it (it snaps to the centre lines and to the edges of other elements), drag one of its corners to resize. Tap an element to edit its content (text elements have their own size slider, Auto or fixed pt); the arrow buttons and mm fields position it precisely – handy on a phone. *Add* text, icons, QR or Wi-Fi codes, barcodes and frames; *Back to template* drops the custom layout. *Undo* and *Redo* (next to *Print*) cover everything in the designer, including switching the layout or opening another design.
 6. **Print**, or save the design under a name to reprint it later (saving under an existing name asks before it overwrites). *Export/Import* shares designs with friends.
 
 Saved designs – including Wi-Fi passwords in them – are stored on the server in `designs.json`.
 
 **My designs** sits at the top for quick reprints: tap a design to load it, *＋ New* starts empty, saving under an existing name updates it (after asking).
 
-**Keyboard (PC):** Ctrl/⌘+P prints the current label (after a confirmation), in the custom layout the arrow keys move the selected element (Shift = 5 mm), Delete removes it, Ctrl/⌘+Z undoes, Esc deselects.
+**Keyboard (PC):** Ctrl/⌘+P prints the current label (after a confirmation), in the custom layout the arrow keys move the selected element (Shift = 5 mm), Delete removes it, Ctrl/⌘+D duplicates it, Esc deselects; hold Alt while dragging to turn snapping off. Ctrl/⌘+Z undoes, Ctrl/⌘+Shift+Z redoes.
 
 On a phone the preview stays on top while you type and *Print* sits in a bar at the bottom (also on the shipping label tab):
 
