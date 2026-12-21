@@ -1,10 +1,14 @@
 """HTTP server: static web UI and the JSON/PNG API."""
+import gzip
+import hashlib
 import hmac
 import json
 import mimetypes
 import os
 import socket
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
@@ -17,6 +21,36 @@ MAX_JSON = 1_000_000
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 mimetypes.add_type("font/woff2", ".woff2")
 MAX_PNG = 5 * 1024 * 1024
+COMPRESSIBLE = (".html", ".js", ".css", ".json", ".svg", ".webmanifest", ".txt")
+
+
+@lru_cache(maxsize=64)
+def static_file(path: str, _mtime: int) -> tuple[bytes, bytes | None, str]:
+    """Content, gzipped content (text files only) and content hash; read once per file version."""
+    with open(path, "rb") as f:
+        data = f.read()
+    packed = gzip.compress(data, 9, mtime=0) if path.endswith(COMPRESSIBLE) else None
+    return data, packed, hashlib.sha256(data).hexdigest()[:20]
+
+
+def settings_info() -> dict:
+    """Settings for the UI, without asking the printer (which takes seconds while it is off)."""
+    cfg = public_settings()
+    return {"mode": "live" if cfg["printer_host"] else "dry-run", **cfg, "version": __version__}
+
+
+def full_status() -> dict:
+    """Printer and smart plug are asked in parallel. With the plug off there is no point in waiting for the
+    printer's timeout; it still gets a moment to answer, in case the wrong plug is configured."""
+    pool = ThreadPoolExecutor(2)
+    probe, plug = pool.submit(printer.status), pool.submit(homeassistant.plug_state)
+    pool.shutdown(wait=False)
+    power = plug.result()
+    try:
+        state = probe.result(timeout=0.5 if power == "off" else None)
+    except TimeoutError:
+        state = {"mode": "live", "online": False, "error": "switched off"}
+    return {**settings_info(), **state, "power": power}
 
 
 class HTTPError(Exception):
@@ -162,11 +196,23 @@ class Handler(BaseHTTPRequestHandler):
         full = os.path.realpath(os.path.join(STATIC_DIR, name))
         if not full.startswith(STATIC_DIR + os.sep) or not os.path.isfile(full):
             raise HTTPError(404, "not found")
-        with open(full, "rb") as f:
-            data = f.read()
+        data, packed, digest = static_file(full, os.stat(full).st_mtime_ns)
         ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
         cache = "no-cache" if name.endswith((".html", ".js", ".css")) else "max-age=86400"
-        self._send(200, data, ctype, {"Cache-Control": cache})
+        headers = {"Cache-Control": cache}
+        if packed:
+            headers["Vary"] = "Accept-Encoding"
+            if "gzip" in self.headers.get("Accept-Encoding", ""):
+                data, digest = packed, digest + "-gz"
+                headers["Content-Encoding"] = "gzip"
+        headers["ETag"] = f'"{digest}"'
+        if headers["ETag"] in self.headers.get("If-None-Match", ""):   # unchanged: the browser keeps its copy
+            self.send_response(304)
+            for k in ("ETag", "Cache-Control", "Vary"):
+                if k in headers:
+                    self.send_header(k, headers[k])
+            return self.end_headers()
+        self._send(200, data, ctype, headers)
 
     def log_message(self, fmt, *args):
         print(f"{self.address_string()} - {fmt % args}", file=sys.stderr, flush=True)
@@ -175,8 +221,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self._dispatch({
             "/healthz": lambda: self._send(200, {"ok": True}),
-            "/api/status": lambda: self._send(200, {**printer.status(), **public_settings(), "version": __version__,
-                                                    "power": homeassistant.plug_state()}),
+            "/api/status": lambda: self._send(200, full_status()),
+            "/api/settings": lambda: self._send(200, settings_info()),
             "/api/profiles": lambda: self._send(200, shipping.load_profiles()),
             "/api/profiles.json": self.export_profiles,
             "/api/printer/network": lambda: self._send(200, printer.network_info()),
@@ -216,7 +262,7 @@ class Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------------ PUT / DELETE
     def do_PUT(self):
         self._dispatch({
-            "/api/settings": lambda: (save_settings(self._json()), self._send(200, public_settings())),
+            "/api/settings": lambda: (save_settings(self._json()), self._send(200, settings_info())),
             "/api/profiles/": self.put_profile,
             "/api/designs/": lambda name: self._send(200, designs.save(name, self._json())),
         })

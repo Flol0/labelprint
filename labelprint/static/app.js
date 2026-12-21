@@ -6,7 +6,7 @@ const fmtSize = (s) => s.replace("x", " × ") + " mm";
 let token = localStorage.getItem("labelprint.token") || "";
 const setTokenCookie = () => token && (document.cookie = `labelprint_token=${encodeURIComponent(token)}; path=/; SameSite=Strict; max-age=31536000`);
 setTokenCookie();
-let cfg = null;          // last /api/status
+let cfg = null;          // settings + last /api/status; cfg.online is undefined until the printer was asked
 let profiles = {};
 let upload = null;       // {id, pages}
 let crop = null;         // [x0, y0, x1, y1] as page fractions
@@ -50,7 +50,10 @@ const printed = (r) => toast(r.result === "dry-run" ? "No printer configured –
 
 // ------------------------------------------------------------------ tabs
 function showTab(name) {
-  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
+  document.querySelectorAll("#tabs button").forEach((b) => {
+    b.classList.toggle("on", b.dataset.tab === name);
+    if (b.dataset.tab === name) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  });
   document.querySelectorAll("main > section").forEach((s) => s.classList.toggle("on", s.id === name));
   if (name === "settings") { loadNetwork(); loadAsnInfo(); }
   if (name === "design" && window.designer) window.designer.render();
@@ -67,7 +70,7 @@ function fillSizes() {
   $("shipSize").value = cfg.ship_size;
   $("shipSizeHint").textContent = `Prints on ${fmtSize(cfg.ship_size)} labels at ${cfg.dpi} dpi (change in Settings).`;
   $("sizes").innerHTML = cfg.label_sizes.map((s) =>
-    `<span class="chip">${fmtSize(s)}<button data-size="${s}" title="Remove">×</button></span>`).join("");
+    `<span class="chip">${fmtSize(s)}<button data-size="${s}" title="Remove" aria-label="Remove ${fmtSize(s)}">×</button></span>`).join("");
   if (window.designer) window.designer.sizesChanged();
   document.querySelectorAll("#sizes button").forEach((b) => (b.onclick = () => saveSettings(
     { label_sizes: cfg.label_sizes.filter((s) => s !== b.dataset.size) }, "Label size removed")));
@@ -87,9 +90,12 @@ function fillSettingsForm() {
   $("plToken").placeholder = cfg.paperless_token_set ? "saved – leave empty to keep" : "paste token";
 }
 
+let settingsVersion = 0; // a status asked for before a save must not bring the old settings back
 async function refreshStatus(full = false) {
   let s;
+  const version = settingsVersion;
   try { s = await api("/api/status"); } catch (e) { setPill("bad", "Server not reachable"); return; }
+  if (version !== settingsVersion) return refreshStatus(full);
   const first = !cfg;
   cfg = s;
   if (first || full) { fillSizes(); fillSettingsForm(); }
@@ -119,9 +125,12 @@ function setPill(kind, text) {
 
 async function saveSettings(changes, msg = "Saved") {
   try {
-    await api("/api/settings", { method: "PUT", json: changes });
+    const saved = await api("/api/settings", { method: "PUT", json: changes });
+    settingsVersion++;
+    cfg = { ...cfg, ...saved };
+    fillSizes(); fillSettingsForm();
     toast(msg);
-    await refreshStatus(true);
+    refreshStatus();       // asks the printer, may take a moment
     return true;
   } catch (e) { toast(e.message, "err"); return false; }
 }
@@ -217,6 +226,7 @@ async function checkMedia(size) {
 }
 
 async function ensurePowered(btn) {
+  if (cfg && cfg.online === undefined) await refreshStatus();   // just opened: the printer has not answered yet
   if (!cfg || !cfg.ha_configured || cfg.mode !== "live" || cfg.online) return true;
   if (Date.now() - poweredOnAt < 90000) { toast("The printer is still starting – try again in a moment", "err"); return false; }
   if (!confirm(cfg.power === "off" ? "The printer is switched off. Turn it on and print when it is ready?"
@@ -314,7 +324,7 @@ async function loadProfiles(select) {
   if (select !== undefined && profiles[select]) $("profile").value = select;
   $("profiles").innerHTML = names.map((n) =>
     `<span class="chip">${esc(n)} <small>${profiles[n].keywords.map(esc).join(", ") || "no keywords"}</small>` +
-    `<button data-name="${esc(n)}" title="Delete">×</button></span>`).join("") || '<span class="hint">No profiles yet.</span>';
+    `<button data-name="${esc(n)}" title="Delete" aria-label="Delete ${esc(n)}">×</button></span>`).join("") || '<span class="hint">No profiles yet.</span>';
   document.querySelectorAll("#profiles button").forEach((b) => (b.onclick = async () => {
     if (!confirm(`Delete profile "${b.dataset.name}"?`)) return;
     try { await api("/api/profiles/" + encodeURIComponent(b.dataset.name), { method: "DELETE" }); toast("Profile deleted"); loadProfiles(); }
@@ -369,6 +379,7 @@ $("importFile").onchange = async (e) => {
 // ------------------------------------------------------------------ shipping label: upload, crop, preview
 const drop = $("drop");
 drop.onclick = () => $("file").click();
+drop.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } };
 $("file").onchange = (e) => { if (e.target.files[0]) uploadFile(e.target.files[0]); e.target.value = ""; };
 let dragDepth = 0;
 addEventListener("dragenter", (e) => { e.preventDefault(); dragDepth++; document.body.classList.add("dragging"); });
@@ -384,23 +395,28 @@ addEventListener("paste", (e) => {
   if (f) { showTab("ship"); uploadFile(f); }
 });
 
+/* Show an upload in the editor, with its recognised profile applied. */
+async function openUpload(j, name) {
+  upload = { ...j, name: name || "" }; crop = null;
+  $("pageText").hidden = true;
+  $("rotate").value = 0;
+  $("pageSel").innerHTML = Array.from({ length: j.pages }, (_, i) => `<option value="${i}">${i + 1} / ${j.pages}</option>`).join("");
+  await loadProfiles(j.detected || "");
+  const p = profiles[j.detected];
+  if (p) { crop = p.crop; $("rotate").value = p.rotate; $("pageSel").value = Math.min(p.page || 0, j.pages - 1); }
+  $("detect").className = p ? "ok" : "no";
+  $("detect").textContent = p ? `✓ Recognised: ${j.detected}` : "No profile recognised – the label is cropped automatically, or drag a rectangle.";
+  profileForm();
+  $("work").classList.add("on");
+  loadPage(); preview();
+}
+
 async function uploadFile(f) {
   const label = drop.firstChild;
   label.textContent = "Uploading…";
   try {
     const j = await api("/api/upload", { method: "POST", body: f });
-    upload = { ...j, name: f.name || "" }; crop = null;
-    $("pageText").hidden = true;
-    $("rotate").value = 0;
-    $("pageSel").innerHTML = Array.from({ length: j.pages }, (_, i) => `<option value="${i}">${i + 1} / ${j.pages}</option>`).join("");
-    await loadProfiles(j.detected || "");
-    const p = profiles[j.detected];
-    if (p) { crop = p.crop; $("rotate").value = p.rotate; $("pageSel").value = Math.min(p.page || 0, j.pages - 1); }
-    $("detect").className = p ? "ok" : "no";
-    $("detect").textContent = p ? `✓ Recognised: ${j.detected}` : "No profile recognised – the label is cropped automatically, or drag a rectangle.";
-    profileForm();
-    $("work").classList.add("on");
-    loadPage(); preview();
+    await openUpload(j, f.name);
     setTimeout(() => $("work").scrollIntoView({ behavior: "smooth", block: "start" }), 60);
   } catch (e) { toast(e.message, "err"); }
   label.textContent = "Choose a PDF or image";
@@ -467,12 +483,15 @@ function renderParams() {
   return q;
 }
 let previewTimer;
+const previewBusy = (on) => $("preview").parentElement.classList.toggle("loading", on);
+$("preview").onload = () => previewBusy(false);
 function preview() {
   if (!upload) return;
   clearTimeout(previewTimer);
+  previewBusy(true);
   previewTimer = setTimeout(() => ($("preview").src = `/api/render/${upload.id}?${renderParams()}&t=${Date.now()}`), 120);
 }
-$("preview").onerror = () => upload && toast("Preview failed – please upload the file again", "err");
+$("preview").onerror = () => { previewBusy(false); if (upload) toast("Preview failed – please upload the file again", "err"); };
 $("printShip").onclick = async () => upload && (await ensurePrinterReady($("printShip"), cfg.ship_size)) && busy($("printShip"), async () => {
   const d = Object.fromEntries(renderParams());
   printed(await api("/api/print-file", { method: "POST", json: { ...d, id: upload.id, name: upload.name, copies: +$("shipCopies").value || 1 } }));
@@ -504,31 +523,25 @@ async function openUploadFromLink() {
   if (id.startsWith("error:")) { toast("Upload from the shortcut failed: " + id.slice(6), "err"); return true; }
   try {
     const j = await api("/api/upload/" + encodeURIComponent(id));
-    upload = { ...j, name: params.get("name") || "" }; crop = null;
-    $("pageText").hidden = true;
-    $("rotate").value = 0;
-    $("pageSel").innerHTML = Array.from({ length: j.pages }, (_, i) => `<option value="${i}">${i + 1} / ${j.pages}</option>`).join("");
-    await loadProfiles(j.detected || "");
-    const p = profiles[j.detected];
-    if (p) { crop = p.crop; $("rotate").value = p.rotate; $("pageSel").value = Math.min(p.page || 0, j.pages - 1); }
-    $("detect").className = p ? "ok" : "no";
-    $("detect").textContent = p ? `✓ Recognised: ${j.detected}` : "No profile recognised – the label is cropped automatically, or drag a rectangle.";
-    profileForm();
     showTab("ship");
-    $("work").classList.add("on");
-    loadPage(); preview();
+    await openUpload(j, params.get("name"));
   } catch (e) { toast(e.message, "err"); }
   return true;
 }
 addEventListener("hashchange", openUploadFromLink);
 
 // ------------------------------------------------------------------ start
-refreshStatus(true).then(() => {
-  loadProfiles();
-  if (location.hash.startsWith("#upload=")) { openUploadFromLink(); return; }
+async function start() {
+  // settings come at once; the printer is asked in the background (it takes seconds to time out while it is off)
+  try { cfg = await api("/api/settings"); fillSizes(); fillSettingsForm(); } catch { /* refreshStatus shows the problem */ }
+  refreshStatus();
+  if (await openUploadFromLink()) return;
   const t = localStorage.getItem("labelprint.tab"); if (t && $(t)) showTab(t);
-});
-setInterval(refreshStatus, 20000);
+  loadProfiles().catch((e) => toast(e.message, "err"));
+}
+start();
+setInterval(() => document.hidden || refreshStatus(), 20000);
+document.addEventListener("visibilitychange", () => document.hidden || refreshStatus());
 
 // share-shortcut card: show this instance's own address
 { const s = document.getElementById("scServer"); if (s) s.textContent = location.origin; }

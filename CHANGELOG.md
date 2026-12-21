@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.2 – 2026-12-21
+
+### Improved
+- The page is usable at once while the printer is off: it no longer waits about 3 seconds for the printer before it
+  restores the last tab or opens a file shared from the iPhone. `/api/status` answers quickly when the smart plug is off.
+- Less data: text files are sent compressed, and unchanged files are not downloaded again (ETag).
+- No status polling while the page is in the background; it refreshes when you come back.
+- Settings: "Install as app" and "Share shortcut" are collapsed; saving no longer waits for the printer.
+- Better contrast, visible keyboard focus, upload area usable by keyboard, more room for the tabs on phones.
+
+### New
+- `GET /api/settings` returns the settings without contacting the printer.
+
 ## 1.2.1 – 2026-12-18
 
 ### Docs

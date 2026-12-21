@@ -44,6 +44,52 @@ def test_static_files_and_traversal(base):
     assert req(base, "/%2e%2e/config.py")[0] == 404
 
 
+def raw_get(base, path, **headers):
+    try:
+        with urllib.request.urlopen(urllib.request.Request(base + path, headers=headers), timeout=20) as r:
+            return r.status, r.headers, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers, e.read()
+
+
+def test_static_compression_and_revalidation(base):
+    import gzip
+    _, h, plain = raw_get(base, "/app.js")
+    assert "Content-Encoding" not in h and h["Vary"] == "Accept-Encoding"
+    code, hz, packed = raw_get(base, "/app.js", **{"Accept-Encoding": "gzip, br"})
+    assert code == 200 and hz["Content-Encoding"] == "gzip" and gzip.decompress(packed) == plain
+    assert len(packed) < len(plain) / 2 and hz["ETag"] != h["ETag"]
+    code, h304, body = raw_get(base, "/app.js", **{"Accept-Encoding": "gzip", "If-None-Match": hz["ETag"]})
+    assert code == 304 and body == b"" and h304["ETag"] == hz["ETag"]
+    assert raw_get(base, "/app.js", **{"If-None-Match": '"old"'})[0] == 200
+    assert "Content-Encoding" not in raw_get(base, "/icon-180.png", **{"Accept-Encoding": "gzip"})[1]
+
+
+def test_settings_do_not_wait_for_the_printer(base, monkeypatch):
+    config.save_settings({"printer_host": "127.0.0.1"})
+    monkeypatch.setattr(printer, "probe", lambda *a, **k: pytest.fail("asked the printer"))
+    s = json.loads(req(base, "/api/settings")[2])
+    assert s["mode"] == "live" and s["version"] and "online" not in s and "ha_token" not in s
+
+
+def test_status_is_quick_with_the_plug_off(base, monkeypatch):
+    import time
+
+    from labelprint import homeassistant
+    config.save_settings({"printer_host": "127.0.0.1"})
+
+    def slow(*_a, **_k):
+        time.sleep(2)
+        return {"online": False, "error": "timed out"}
+    monkeypatch.setattr(printer, "probe", slow)
+    monkeypatch.setattr(homeassistant, "plug_state", lambda: "off")
+    t = time.monotonic()
+    s = json.loads(req(base, "/api/status")[2])
+    assert time.monotonic() - t < 1.5 and s["power"] == "off" and s["online"] is False and s["mode"] == "live"
+    monkeypatch.setattr(printer, "probe", lambda *a, **k: {"online": True, "answered": True})
+    assert json.loads(req(base, "/api/status")[2])["online"] is True     # plug "off" but the printer answers
+
+
 def test_dry_run_without_printer(base):
     code, _, body = req(base, "/api/status")
     s = json.loads(body)
